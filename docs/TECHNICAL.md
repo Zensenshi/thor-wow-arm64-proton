@@ -23,3 +23,14 @@ Only the AYN Thor has been tested. Nothing in the patches is specific to it, so 
 - The kernel uses 4096-byte pages, which `setup.sh` checks, and the graphics driver interface that Mesa's default Turnip build expects. A Linux port built on a vendor Android kernel may need a different Mesa build option.
 
 On another OS, drop `/usr/libexec/armada/armada-game-launch` from the launch options.
+
+## Proton 11.0-3
+
+Tested on the AYN Thor on 2026-11-26 with `proton-11.0-3-arm64` (build `1795447101`; Wine `957ac7cfa4f5`, DXVK `4ea31ab2500c`). Not working; the repository stays pinned to 2e.
+
+- DXVK: 11.0-3 builds its ARM64 DXVK with `-marm64x`, so the stock `dxgi.dll` and `d3d11.dll` have PE machine `0xaa64` and load in the native ARM64 game. The DXVK rebuild would no longer be needed. Its DXVK is 6 commits past the 2e one.
+- Wine: the patch applies to `957ac7cf` with one hunk offset by 86 lines, the build passes `verify.sh` (258 stubs), and `asm.h`, which generates the stubs, is unchanged, so the copied-stub bug is still present. `arm64_thread_data` still uses only slot 0 of `cpu_data`, so the dispatcher slot is not overwritten.
+- Failure: within the first second, `Wow-ARM64.exe` raises two `EXCEPTION_ILLEGAL_INSTRUCTION` and one `EXCEPTION_ACCESS_VIOLATION` (read of `0x8285ACA7` at image offset `0x4F98`) in its own code, with `x18` holding a valid TEB, then shows "Game initialization failed". Its registers at that point hold FNV-1a constants and the `kernel32` and `ntdll` base addresses. Proton Experimental `20261112` fails the same way without the patch.
+- Ruled out: the exports of `ntdll.dll`, `kernel32.dll` and `kernelbase.dll` are identical in name and in the kind of code at each entry (syscall stub, import thunk, forwarder) between 2e and 3.
+- Suspects: 11.0-3 changes how ARM64 exceptions are delivered and resumed, for example `873d9d5dde` (exception contexts now carry `CONTEXT_ARM64_X18`), `b9c9715963`, `2dd99077f9` and `a29f1672ba`. The deliberate-looking exceptions suggest the client checks exception behaviour at startup.
+- Next steps: capture the same `WINEDEBUG=+seh` log on the working 2e build to see whether these exceptions also occur and are handled there, then revert the suspect commits one at a time on top of `957ac7cf`.

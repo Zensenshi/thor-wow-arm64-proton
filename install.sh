@@ -32,6 +32,9 @@ step 1/7 "Checks"
 command -v distrobox >/dev/null || fail "distrobox is required"
 [[ -f "$STOCK/proton" && -f "$STOCK/toolmanifest.vdf" ]] || fail "stock Proton 11.0 (ARM64) not found at: $STOCK
 Install it through Steam, or set STOCK_PROTON_DIR."
+PROTON_PIN="$(sed -n 's/^PROTON_VERSION=//p' "$ROOT/VERSION-PINS" | head -n 1)"
+grep -qF "$PROTON_PIN" "$STOCK/version" 2>/dev/null || fail "stock Proton is $(cat "$STOCK/version" 2>/dev/null || echo 'of unknown version'), but this repository is pinned to $PROTON_PIN.
+The Wine patch is built from that Proton's Wine; see VERSION-PINS and docs/BUILD.md."
 [[ ! -e "$DEST" ]] || fail "$TOOL is already installed at $DEST
 To rebuild and reinstall, remove it first with: WOW_TOOL_NAME=$TOOL $ROOT/scripts/uninstall.sh"
 mkdir -p "$LOGS"

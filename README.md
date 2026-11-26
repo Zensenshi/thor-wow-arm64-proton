@@ -6,7 +6,9 @@ Build scripts and patches for running the unmodified World of Warcraft ARM64 cli
 
 ## Status
 
-Tested on an AYN Thor (ArmadaOS `20261010.c3d178c`, Proton `proton-11.0-2e-arm64`) on 2026-10-14. The client launches and holds 60 fps at 720p on low detail. Longer sessions have not been characterized, and a Proton or game update may break it. Exact versions are in [VERSION-PINS](VERSION-PINS).
+Tested on an AYN Thor (ArmadaOS `20261010.c3d178c`, Proton `proton-11.0-2e-arm64`) on 2026-10-14, and still working on ArmadaOS `20261109.dfed5d6` in November 2026. At 720p on low detail the client holds 60 fps in quiet areas and runs at 42–52 fps in busy ones, where the CPU rather than the GPU is the limit. A Proton or game update may break it. Exact versions are in [VERSION-PINS](VERSION-PINS).
+
+**Proton 11.0-3 is not supported.** Steam updated Proton 11.0 (ARM64) to `proton-11.0-3-arm64` in late November 2026. With it, the patch still builds, but the game stops at startup with "Game initialization failed". An existing install keeps working, because the private Proton copy does not change when Steam updates. A new install needs the 2e build; on 11.0-3, `install.sh` stops with a version error. Details are in [docs/TECHNICAL.md](docs/TECHNICAL.md#proton-110-3).
 
 ## What it does
 

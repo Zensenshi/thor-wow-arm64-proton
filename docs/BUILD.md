@@ -15,9 +15,10 @@ It runs steps 1 to 5 below in order: it checks the device, creates the two build
 - **Output:** each step prints one line and the builds are quiet, about 40 minutes in total. Full logs go to `~/wow-arm64-work/logs`.
 - **On failure:** it stops at the failing step and shows the end of that step's log. Fix the cause and run it again; finished work is reused.
 - **Already installed:** it refuses to overwrite the tool. To reinstall, run `scripts/uninstall.sh` and then `./install.sh` again.
-- **Proton updates:** the patches are pinned to `proton-11.0-2e-arm64`. If Steam updates Proton 11.0 (ARM64), reinstalling copies the new Proton but still builds the old pinned Wine, which may not match. Check `VERSION-PINS` against the new build before relying on it.
+- **Proton updates:** the patches are pinned to `proton-11.0-2e-arm64`. `install.sh` and `scripts/install-proton.sh` check the `version` file of the stock Proton and stop if it is a different build, because the patched `ntdll` must come from that Proton's own Wine. `proton-11.0-3-arm64` is known not to work yet; see [TECHNICAL.md](TECHNICAL.md#proton-110-3). A private copy that is already installed is not affected by Steam updates.
+- **Checking for updates:** `scripts/check-updates.sh` compares the installed Proton, ArmadaOS and kernel with `VERSION-PINS`, and lists newer Mesa and DXVK releases, including whether a newer Mesa already contains the shader fix. It only reads; it changes nothing.
 
-Environment overrides, all optional: `WOW_WORK_DIR` (work directory), `WOW_TOOL_NAME` (name of the private Proton copy, default `Proton-11-ARM64-WoW`), `STOCK_PROTON_DIR`, `LLVM_MINGW_BIN`, `JOBS`, and the container names `WOW_WINE_CONTAINER` and `WOW_MESA_CONTAINER` (defaults `wow-wine-build` and `wow-mesa-build`).
+Environment overrides, all optional: `WOW_WORK_DIR` (work directory), `WOW_TOOL_NAME` (name of the private Proton copy, default `Proton-11-ARM64-WoW`), `STOCK_PROTON_DIR`, `LLVM_MINGW_BIN`, `JOBS`, `WOW_MESA_TAG` (build another Mesa release with `scripts/build-turnip.sh` for testing, such as `mesa-26.3.1`; only the default is checked against a pinned commit), `WOW_MESA_PATCHES=0` (skip `patches/mesa`), and the container names `WOW_WINE_CONTAINER` and `WOW_MESA_CONTAINER` (defaults `wow-wine-build` and `wow-mesa-build`).
 
 ## Manual steps
 
