@@ -82,14 +82,8 @@ step 7/7 "Verify and install"
 STOCK_PROTON_DIR="$STOCK" WOW_TOOL_NAME="$TOOL" WOW_WORK_DIR="$WORK" "$ROOT/scripts/install-proton.sh" > "$LOGS/install.log" 2>&1 || fail "install" "$LOGS/install.log"
 tail -1 "$LOGS/install.log"
 
-ICD="$WORK/turnip-root/share/vulkan/icd.d/freedreno_icd.aarch64.json"
-cat <<EOF
-
-Done. Now, in Steam:
-  1. Restart Steam.
-  2. In the game's Properties > Compatibility, choose: $TOOL
-  3. Set its launch options to:
-
-VK_DRIVER_FILES=$ICD LD_LIBRARY_PATH=$LIBDIR\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH} /usr/libexec/armada/armada-game-launch %command% -d3d11
-
-EOF
+echo
+WOW_WORK_DIR="$WORK" WOW_TOOL_NAME="$TOOL" "$ROOT/scripts/install-launcher.sh" || fail "launcher install"
+if [[ -x /usr/libexec/armada/bottom-gamescope || -S "${XDG_RUNTIME_DIR:-/run/user/$UID}/armada-plasma-bottom" ]]; then
+  printf '\nThis is an AYN Thor: for the game on both screens, also run scripts/install-thorsplit.sh (see docs/THORSPLIT.md).\n'
+fi

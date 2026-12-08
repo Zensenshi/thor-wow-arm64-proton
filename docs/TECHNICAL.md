@@ -22,7 +22,7 @@ Only the AYN Thor has been tested. Nothing in the patches is specific to it, so 
 - They use the same Proton build, `proton-11.0-2e-arm64`. The Wine patch is pinned to the matching Wine commit, and a different Proton means a different Wine.
 - The kernel uses 4096-byte pages, which `setup.sh` checks, and the graphics driver interface that Mesa's default Turnip build expects. A Linux port built on a vendor Android kernel may need a different Mesa build option.
 
-On another OS, drop `/usr/libexec/armada/armada-game-launch` from the launch options.
+On another OS, the launcher (`wow-launch`) starts the game directly instead of through `/usr/libexec/armada/armada-game-launch`.
 
 ## Proton 11.0-3
 

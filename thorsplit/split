@@ -1,0 +1,127 @@
+#!/bin/bash
+# Split mode: the game draws one tall picture inside a windowless gamescope; two viewers show
+# the top part on the top screen and the bottom part on the bottom screen, and pass keys,
+# clicks and taps back to the game.
+# Called by ~/thorsplit/run as:  split -- <rest of Steam's command>
+dir="$(dirname "$(readlink -f "$0")")"
+[[ "${1:-}" == -- ]] && shift
+
+# Shape of the game's picture. The top screen shows a 16:9 box TOP_W wide (the file
+# ~/thorsplit/width can change it: 1280 = sharpest, 960 = default); the bottom screen shows a box
+# with the bottom panel's 1240 x 1080 shape. ~/thorsplit/layout picks where that box goes:
+#   side    - beside the 3D view: a wide, short picture (fewer pixels, faster; softer UI)
+#   stacked - under the 3D view: a tall picture (sharper UI, slower)
+TOP_W=$(tr -cd '0-9' < "$dir/width" 2>/dev/null); TOP_W=${TOP_W:-960}
+(( TOP_W < 640 || TOP_W > 1920 )) && TOP_W=960
+TOP_W=$(( TOP_W / 8 * 8 ))
+TOP_H=$(( TOP_W * 9 / 16 ))
+LAYOUT=$(tr -cd 'a-z' < "$dir/layout" 2>/dev/null); LAYOUT=${LAYOUT:-side}
+if [[ "$LAYOUT" == stacked ]]; then
+    BOT_X=0 BOT_Y=$TOP_H BOT_W=$TOP_W BOT_H=$(( (TOP_W * 1080 / 1240 + 1) / 2 * 2 ))
+    TALL_W=$TOP_W TALL_H=$(( TOP_H + BOT_H ))
+else
+    LAYOUT=side
+    BOT_X=$TOP_W BOT_Y=0 BOT_H=$TOP_H BOT_W=$(( (TOP_H * 1240 / 1080 + 1) / 2 * 2 ))
+    TALL_W=$(( TOP_W + BOT_W )) TALL_H=$TOP_H
+fi
+RUN="${XDG_RUNTIME_DIR:-/run/user/$UID}"
+# PipeWire's pw-dump: the system's, or the copy install-thorsplit.sh put in ./bin
+pwdump="$dir/bin/pw-dump"; [[ -x "$pwdump" ]] || pwdump="$(command -v pw-dump || echo pw-dump)"
+
+log() { ( unset LD_PRELOAD; echo "$(date '+%T') $*" >> "$dir/split.log" ); }
+: > "$dir/split.log"; : > "$dir/gamescope.log"; : > "$dir/viewer.log"
+
+top_display="$DISPLAY"
+
+# Extra settings for the game only, one NAME=value per line in ~/thorsplit/game-env (for tests).
+game_env=()
+[[ -f "$dir/game-env" ]] && while IFS= read -r l; do
+    [[ "$l" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && game_env+=("$l")
+done < "$dir/game-env"
+(( ${#game_env[@]} )) && log "game settings: ${game_env[*]}"
+
+# 1. The game, inside a gamescope with no window of its own (exactly TALL_W x TALL_H).
+#    Windows are forced to fill it, except when started through Battle.net (wow-launch): its
+#    fixed-size login window and gamescope then move it back and forth without end.
+fullscreen=(--force-windows-fullscreen)
+[[ -n "$THORSPLIT_FREE_WINDOWS" ]] && fullscreen=() && log "windows not forced to fill (Battle.net)"
+env -u ENABLE_GAMESCOPE_WSI DISABLE_GAMESCOPE_WSI=1 \
+    gamescope --backend headless \
+    -w "$TALL_W" -h "$TALL_H" -W "$TALL_W" -H "$TALL_H" \
+    -r 60 "${fullscreen[@]}" \
+    -- env -u DISABLE_GAMESCOPE_WSI ENABLE_GAMESCOPE_WSI=1 "${game_env[@]}" "$@" 2>> "$dir/gamescope.log" &
+gs_pid=$!
+log "gamescope started, pid $gs_pid, picture ${TALL_W}x${TALL_H}, $LAYOUT layout (top ${TOP_W}x$TOP_H, bottom ${BOT_W}x$BOT_H at $BOT_X,$BOT_Y)"
+
+# 2. Wait for its video stream (serial number) and its X display (where input goes).
+serial="" game_display=""
+for _ in $(seq 1 60); do
+    sleep 0.5
+    kill -0 "$gs_pid" 2>/dev/null || { log "gamescope exited early"; exit 1; }
+    if [[ -z "$game_display" ]]; then
+        for c in $(pgrep -P "$gs_pid"); do
+            game_display=$(tr '\0' '\n' < "/proc/$c/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p')
+            [[ -n "$game_display" ]] && break
+        done
+    fi
+    id=$(grep -o 'node ID: [0-9]*' "$dir/gamescope.log" | tail -1 | grep -o '[0-9]*$')
+    if [[ -n "$id" && -z "$serial" ]]; then
+        serial=$( (unset LD_PRELOAD; "$pwdump" 2>/dev/null) | python3 -c "
+import json,sys
+for o in json.load(sys.stdin):
+    if o.get('id')==$id: print(((o.get('info') or {}).get('props') or {}).get('object.serial') or '')
+" 2>/dev/null)
+    fi
+    [[ -n "$serial" && -n "$game_display" ]] && break
+done
+if [[ -z "$serial" || -z "$game_display" ]]; then
+    log "stream ($serial) or game display ($game_display) not found; the game runs but is not shown"
+    wait "$gs_pid"; exit $?
+fi
+log "stream node $id, serial $serial, game display $game_display"
+
+# 3. One viewer takes the picture once: top part to the top screen (an X11 window in place of
+#    the game's own window), bottom part to a fullscreen app in Armada's bottom-screen desktop,
+#    so its keyboard and menus can open over it and close again. It is restarted if it stops.
+# The bottom-screen desktop may still be starting (it restarts when the screen wakes): wait for
+# it a little, and if it comes up later, the viewer is restarted to use it.
+bottom_sock="$RUN/armada-plasma-bottom"
+for _ in $(seq 20); do [[ -S "$bottom_sock" ]] && break; sleep 1; done
+[[ -S "$bottom_sock" ]] || log "Armada's bottom-screen desktop is not running yet: top screen only for now"
+(
+    # The viewer is not the game: Steam's gamescope hook (WSI layer) must stay out of it, or
+    # its bottom-screen window trips the "Hooking has failed" error dialog over and over.
+    unset LD_PRELOAD WAYLAND_DISPLAY GAMESCOPE_WAYLAND_DISPLAY ENABLE_GAMESCOPE_WSI
+    export DISPLAY="$top_display" GST_GL_WINDOW=x11 DISABLE_GAMESCOPE_WSI=1 GST_PLUGIN_PATH="$dir/gst"
+    while kill -0 "$gs_pid" 2>/dev/null; do
+        bottom_args=()
+        [[ -S "$bottom_sock" ]] && bottom_args=(--bottom-wayland armada-plasma-bottom)
+        python3 "$dir/viewer.py" --serial "$serial" --game-display "$game_display" \
+            --tall-w "$TALL_W" --tall-h "$TALL_H" --top-w "$TOP_W" --top-h "$TOP_H" \
+            --bottom-x "$BOT_X" --bottom-y "$BOT_Y" --bottom-w "$BOT_W" --bottom-h "$BOT_H" "${bottom_args[@]}" --log "$dir/viewer.log" \
+            >> "$dir/viewer.log" 2>&1 < /dev/null &
+        vpid=$!
+        # top screen only: as soon as the bottom-screen desktop is up, restart to use it
+        while kill -0 "$vpid" 2>/dev/null; do
+            if (( ${#bottom_args[@]} == 0 )) && [[ -S "$bottom_sock" ]]; then
+                echo "$(date '+%T') bottom-screen desktop is up; restarting the viewer" >> "$dir/split.log"
+                sleep 2; kill "$vpid" 2>/dev/null
+            fi
+            sleep 1
+        done
+        wait "$vpid"
+        echo "$(date '+%T') viewer stopped ($?)" >> "$dir/split.log"
+        sleep 1
+    done
+) &
+viewer_loop=$!
+log "viewer started"
+
+# 4. When the game ends, close the viewer.
+wait "$gs_pid"; rc=$?
+log "game ended ($rc); closing viewer"
+kill "$viewer_loop" 2>/dev/null
+for p in $(pgrep -f "thorsplit/viewer.py"); do
+    grep -q -- "--serial.$serial" "/proc/$p/cmdline" 2>/dev/null && kill "$p"
+done
+exit $rc

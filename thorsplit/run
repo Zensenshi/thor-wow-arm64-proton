@@ -1,0 +1,45 @@
+#!/bin/bash
+# ThorSplit launch wrapper (lives at ~/thorsplit/run on the Thor). ~/wow-arm64-work/wow-launch
+# (the Steam entry's launcher) calls it when it exists. The file ~/thorsplit/mode picks what happens:
+#   normal  - start the game exactly as before (the default)
+#   split   - 3D world on the top screen, UI on the bottom screen (via ./split)
+dir="$(dirname "$(readlink -f "$0")")"
+mode="$(tr -d '[:space:]' < "$dir/mode" 2>/dev/null)"
+mode="${mode:-normal}"
+
+log() { ( unset LD_PRELOAD; echo "$*" >> "$dir/launch.log" ); }
+
+(
+    unset LD_PRELOAD   # Steam's overlay preload only makes noise in these helper commands
+    echo "=== $(date '+%F %T') mode=$mode"
+    printf '%q ' "$@"; echo
+    env | grep -E '^(DISPLAY|WAYLAND_DISPLAY|GAMESCOPE|STEAM_COMPAT_APP_ID|SteamGameId|SteamAppId|ENABLE_GAMESCOPE_WSI|XDG_RUNTIME_DIR)=' | sort
+) >> "$dir/launch.log" 2>&1
+
+case "$mode" in
+    split)
+        helper="$dir/split"
+        # Steam's top screen shows a window only if Steam's "reaper" process is among its
+        # parents, so the nested gamescope goes right after reaper's "--", not in front of it.
+        args=() seen_reaper=0 inserted=0
+        for a in "$@"; do
+            args+=("$a")
+            if (( !inserted )); then
+                [[ "$a" == */reaper ]] && seen_reaper=1
+                if (( seen_reaper )) && [[ "$a" == -- ]]; then
+                    args+=("$helper" --)
+                    inserted=1
+                fi
+            fi
+        done
+        if (( inserted )); then
+            log "$mode: $(basename "$helper") inserted after reaper"
+            exec "${args[@]}"
+        fi
+        log "$mode: reaper not found in the command, starting normally"
+        exec "$@"
+        ;;
+    *)
+        exec "$@"
+        ;;
+esac

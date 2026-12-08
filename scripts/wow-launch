@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# One Steam entry for Battle.net and the game. scripts/install-launcher.sh copies this file to
+# ~/wow-arm64-work/wow-launch. Steam launch options of the Battle.net entry:
+#
+#   $HOME/wow-arm64-work/wow-launch %command%
+#
+# Battle.net starts, and you press Play there; the game it starts inherits everything set here.
+# The same launch options also work on an entry that starts the game's own .exe.
+#
+#   * The private Turnip driver (built by this project) is selected for this launch only.
+#   * The game gets -d3d11: on its command line when Steam starts it directly, or through
+#     Battle.net's own "Additional command line arguments" setting when Battle.net starts it.
+#   * On ArmadaOS the launch goes through armada-game-launch (ArmadaOS's per-game settings).
+#   * On an AYN Thor with ThorSplit installed (~/thorsplit), it goes through ThorSplit, which
+#     shows the game on both screens; ~/thorsplit/mode picks "split" or "normal".
+work="$(dirname -- "$(readlink -f -- "$0")")"
+log() { ( unset LD_PRELOAD; mkdir -p "$work/logs" && echo "$(date '+%F %T') $*" >> "$work/logs/wow-launch.log" ) 2>/dev/null; }
+
+turnip="$work/turnip-root"
+lib="$turnip/lib64"; [[ -d "$lib" ]] || lib="$turnip/lib"
+icd="$turnip/share/vulkan/icd.d/freedreno_icd.aarch64.json"
+if [[ -f "$icd" ]]; then
+    export VK_DRIVER_FILES="$icd"
+    export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+else
+    log "Turnip not found at $turnip: starting with the system driver (the game will likely fail)"
+fi
+
+# What does Steam start: Battle.net, or the game itself?
+bnet=0 game=0 has_d3d11=0
+for a in "$@"; do
+    case "${a,,}" in
+        *battle.net*.exe) bnet=1 ;;
+        *wow*.exe) game=1 ;;
+        -d3d11) has_d3d11=1 ;;
+    esac
+done
+cmd=("$@")
+(( game && !has_d3d11 )) && cmd+=(-d3d11)
+
+if (( bnet )); then
+    # ThorSplit must not force Battle.net's fixed-size windows to fill the picture
+    export THORSPLIT_FREE_WINDOWS=1
+    # Battle.net keeps "Additional command line arguments" per game in this file (it is only read
+    # when Battle.net starts, which is now). Every installed WoW game gets -d3d11.
+    conf="${STEAM_COMPAT_DATA_PATH:-}/pfx/drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+    if [[ -n "${STEAM_COMPAT_DATA_PATH:-}" && -f "$conf" ]]; then
+        result=$( (unset LD_PRELOAD; python3 - "$conf" 2>&1) <<'EOF'
+import json, os, shutil, sys
+path = sys.argv[1]
+with open(path, encoding="utf-8") as f:
+    conf = json.load(f)
+games = conf.get("Games")
+changed = []
+if isinstance(games, dict):
+    for key, game in games.items():
+        if key.lower().startswith("wow") and isinstance(game, dict):
+            args = str(game.get("AdditionalLaunchArguments") or "")
+            if "-d3d11" not in args.split():
+                game["AdditionalLaunchArguments"] = (args + " -d3d11").strip()
+                changed.append(key)
+if changed:
+    backup = path + ".wow-launch-backup"
+    if not os.path.exists(backup):
+        shutil.copy2(path, backup)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(conf, f, indent=4)
+    os.replace(tmp, path)
+    print("added -d3d11 for " + ", ".join(changed))
+EOF
+        )
+        [[ -n "$result" ]] && log "Battle.net settings: $result"
+    fi
+fi
+
+launch=()
+[[ -x /usr/libexec/armada/armada-game-launch ]] && launch=(/usr/libexec/armada/armada-game-launch)
+log "start: $( ((bnet)) && echo Battle.net || { ((game)) && echo game || echo other; } )"
+if [[ -x "$HOME/thorsplit/run" ]]; then
+    exec "$HOME/thorsplit/run" "${launch[@]}" "${cmd[@]}"
+fi
+exec "${launch[@]}" "${cmd[@]}"
