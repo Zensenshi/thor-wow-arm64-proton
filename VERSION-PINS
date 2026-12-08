@@ -1,5 +1,7 @@
-# Known-good environment pins (recorded 2026-10-14)
-ARMADAOS=20261010.c3d178c
+# Known-good environment pins (recorded 2026-10-14; the same build still ran on ArmadaOS 20261109.dfed5d6 on 2026-11-19)
+# Not supported: proton-11.0-3-arm64 (build 1795447101, Wine 957ac7cf). Tested 2026-11-26: the Wine patch applies and
+# builds, but the game stops at startup with "Game initialization failed". See docs/TECHNICAL.md.
+ARMADAOS=20261109.dfed5d6
 KERNEL=7.2.6
 ARCH=aarch64
 PAGE_SIZE=4096

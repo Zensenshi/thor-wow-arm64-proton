@@ -32,6 +32,9 @@ step 1/7 "Checks"
 command -v distrobox >/dev/null || fail "distrobox is required"
 [[ -f "$STOCK/proton" && -f "$STOCK/toolmanifest.vdf" ]] || fail "stock Proton 11.0 (ARM64) not found at: $STOCK
 Install it through Steam, or set STOCK_PROTON_DIR."
+PROTON_PIN="$(sed -n 's/^PROTON_VERSION=//p' "$ROOT/VERSION-PINS" | head -n 1)"
+grep -qF "$PROTON_PIN" "$STOCK/version" 2>/dev/null || fail "stock Proton is $(cat "$STOCK/version" 2>/dev/null || echo 'of unknown version'), but this repository is pinned to $PROTON_PIN.
+The Wine patch is built from that Proton's Wine; see VERSION-PINS and docs/BUILD.md."
 [[ ! -e "$DEST" ]] || fail "$TOOL is already installed at $DEST
 To rebuild and reinstall, remove it first with: WOW_TOOL_NAME=$TOOL $ROOT/scripts/uninstall.sh"
 mkdir -p "$LOGS"
@@ -79,14 +82,8 @@ step 7/7 "Verify and install"
 STOCK_PROTON_DIR="$STOCK" WOW_TOOL_NAME="$TOOL" WOW_WORK_DIR="$WORK" "$ROOT/scripts/install-proton.sh" > "$LOGS/install.log" 2>&1 || fail "install" "$LOGS/install.log"
 tail -1 "$LOGS/install.log"
 
-ICD="$WORK/turnip-root/share/vulkan/icd.d/freedreno_icd.aarch64.json"
-cat <<EOF
-
-Done. Now, in Steam:
-  1. Restart Steam.
-  2. In the game's Properties > Compatibility, choose: $TOOL
-  3. Set its launch options to:
-
-VK_DRIVER_FILES=$ICD LD_LIBRARY_PATH=$LIBDIR\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH} /usr/libexec/armada/armada-game-launch %command% -d3d11
-
-EOF
+echo
+WOW_WORK_DIR="$WORK" WOW_TOOL_NAME="$TOOL" "$ROOT/scripts/install-launcher.sh" || fail "launcher install"
+if [[ -x /usr/libexec/armada/bottom-gamescope || -S "${XDG_RUNTIME_DIR:-/run/user/$UID}/armada-plasma-bottom" ]]; then
+  printf '\nThis is an AYN Thor: for the game on both screens, also run scripts/install-thorsplit.sh (see docs/THORSPLIT.md).\n'
+fi

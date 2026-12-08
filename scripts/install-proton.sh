@@ -11,6 +11,9 @@ TOOL="${WOW_TOOL_NAME:-Proton-11-ARM64-WoW}"
 [[ "$TOOL" =~ ^[A-Za-z0-9._-]+$ ]] || fail 'WOW_TOOL_NAME may only contain letters, digits, dot, underscore and dash.'
 DEST="$HOME/.local/share/Steam/compatibilitytools.d/$TOOL"
 [[ -n "$STOCK" && -d "$STOCK" && ! -L "$STOCK" && -f "$STOCK/proton" && -f "$STOCK/toolmanifest.vdf" ]] || fail 'Set STOCK_PROTON_DIR to a real existing proton-11.0-2e-arm64 directory.'
+# The patched ntdll is built from the Wine commit of one Proton build; mixing it into another build breaks Wine.
+PROTON_PIN="$(sed -n 's/^PROTON_VERSION=//p' "$ROOT/VERSION-PINS" | head -n 1)"
+grep -qF "$PROTON_PIN" "$STOCK/version" 2>/dev/null || fail "Stock Proton is $(cat "$STOCK/version" 2>/dev/null || echo 'unknown'), but this repository is pinned to $PROTON_PIN (see VERSION-PINS)."
 STOCK_REAL="$(cd -- "$STOCK" && pwd -P)"
 [[ "$STOCK_REAL" != "$DEST" ]] || fail 'Stock and destination must differ.'
 case "$DEST/" in "$STOCK_REAL/"*) fail 'Destination cannot be inside stock Proton.';; esac
