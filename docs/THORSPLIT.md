@@ -19,9 +19,9 @@ On any other device, skip this page: the [one-entry launcher](BUILD.md#6-steam) 
    scripts/install-thorsplit.sh
    ```
 
-   It checks that this is a Thor with ArmadaOS and puts ThorSplit in `~/thorsplit`. If ArmadaOS does not have PipeWire's GStreamer plugin and `pw-dump`, it fetches them from Fedora's packages in a container named `thorsplit-helpers`. It also copies the addon into every WoW game folder it finds and installs the launcher. Run it again after installing another WoW game, or to update ThorSplit.
+   It checks that this is a Thor with ArmadaOS and puts ThorSplit in `~/thorsplit`. If ArmadaOS does not have PipeWire's GStreamer plugin and `pw-dump`, it fetches them from Fedora's packages in a container named `thorsplit-helpers`. It also copies the addon into every WoW game folder it finds and installs the launcher. Run it again after installing another WoW game. To update ThorSplit, first run `git pull` in the project folder, then run the script again.
 3. Start the Battle.net entry and press Play. At character select, open AddOns and make sure ThorSplit is enabled.
-4. In the game, type `/thorsplit layout import` and then `/reload`. This adds ThorSplit's Edit Mode layout, named "ThorSplit", and switches to it. Your own layouts are not changed. You can switch between layouts in Edit Mode at any time. Quit the game with its **Exit Game** menu option afterwards: WoW keeps layouts on Blizzard's servers and sends them as it exits, so a game stopped another way can come back without the new layout.
+4. Turn on WoW's controller interface in the game's options. ThorSplit's layout and its menu bar are made for it. Then type `/thorsplit layout import` and then `/reload`. This adds ThorSplit's Edit Mode layout, named "ThorSplit", and switches to it. Your own layouts are not changed. You can switch between layouts in Edit Mode at any time. Quit the game with its **Exit Game** menu option afterwards: WoW keeps layouts on Blizzard's servers and sends them as it exits, so a game stopped another way can come back without the new layout.
 
 Recommended:
 
