@@ -8,6 +8,8 @@ Build scripts and patches for running the unmodified World of Warcraft ARM64 cli
 
 Tested on an AYN Thor (ArmadaOS `20261010.c3d178c`, Proton `proton-11.0-2e-arm64`) on 2026-10-14, and still working on ArmadaOS `20261109.dfed5d6` in November 2026. At 720p on low detail the client holds 60 fps in quiet areas and runs at 42–52 fps in busy ones, where the CPU rather than the GPU is the limit. A Proton or game update may break it. Exact versions are in [VERSION-PINS](VERSION-PINS).
 
+**New in December 2026:** the one-entry Battle.net launcher and [ThorSplit](docs/THORSPLIT.md) (both screens on the Thor). On 2026-12-08 both were tested on one AYN Thor under ArmadaOS. The game ran through Battle.net at about 40 fps in split mode, and `scripts/install-thorsplit.sh` installed cleanly. Not yet tested: the launcher on other devices, and ThorSplit's download of the PipeWire helpers on a Thor that doesn't have them. Please open an issue if something doesn't work for you.
+
 **Proton 11.0-3 is not supported.** Steam updated Proton 11.0 (ARM64) to `proton-11.0-3-arm64` in late November 2026. With it, the patch still builds, but the game stops at startup with "Game initialization failed". An existing install keeps working, because the private Proton copy does not change when Steam updates. A new install needs the 2e build; on 11.0-3, `install.sh` stops with a version error. Details are in [docs/TECHNICAL.md](docs/TECHNICAL.md#proton-110-3).
 
 ## What it does
@@ -59,7 +61,7 @@ On an AYN Thor, [ThorSplit](docs/THORSPLIT.md) puts the 3D view on the top scree
 scripts/install-thorsplit.sh
 ```
 
-Then, in the game, type `/thorsplit layout import` and `/reload`. Without ThorSplit, or on any other device, the game runs on one screen as usual.
+Then, in the game, turn on WoW's controller interface in the options, and type `/thorsplit layout import` and `/reload`. Without ThorSplit, or on any other device, the game runs on one screen as usual.
 
 `scripts/uninstall.sh` removes the Proton tool and `scripts/uninstall-thorsplit.sh` removes ThorSplit; [docs/BUILD.md](docs/BUILD.md#uninstall) also covers removing the build files and containers. To run the steps one at a time, or to see what each does, read [docs/BUILD.md](docs/BUILD.md).
 
