@@ -35,7 +35,7 @@ This builds three fixes the game needs (a small Wine patch, DXVK for ARM64 and a
    $HOME/wow-arm64-work/wow-launch %command%
    ```
 
-4. Start it and sign in. In Battle.net's Settings > App, set **When I launch a game** to **Exit Battle.net completely** and turn off **Use browser hardware acceleration when available**. Restart the entry.
+4. Start it and sign in. In Battle.net's Settings > App, set **When I launch a game** to **Exit Battle.net completely** and leave **Use browser hardware acceleration when available** on. Restart the entry.
 5. Install WoW in Battle.net and press Play.
 
 **Tips**
