@@ -67,9 +67,14 @@ class GameInput:
             ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int),
             ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_ulong)]
         X.XFree.argtypes = [ctypes.c_void_p]
+        X.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
+        X.XMoveResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_uint, ctypes.c_uint]
         self.root = X.XDefaultRootWindow(self.d)
         self.focus_atom = X.XInternAtom(self.d, b"GAMESCOPE_FOCUSED_WINDOW", 0)
         self.fit, self.fit_time = None, 0.0
+        self.resized = {}   # Battle.net window -> (times resized lately, when last)
+        self.seen = {}      # Battle.net window -> when it was first seen
 
     # gamescope shows its focused window scaled to fit the picture and centred, wherever the
     # window really is (Battle.net's is 1580x640 at 0,0, shown 1333x540 in the middle). Clicks
@@ -85,6 +90,18 @@ class GameInput:
         X.XTranslateCoordinates(self.d, w, self.root, 0, 0, c.byref(rx), c.byref(ry), c.byref(child))
         return rx.value, ry.value, W.value, H.value
 
+    def _focused(self):
+        """gamescope's focused window, or None. Call with the lock held."""
+        c = ctypes
+        t, f, n, rest, p = c.c_ulong(), c.c_int(), c.c_ulong(), c.c_ulong(), c.c_void_p()
+        self.X.XGetWindowProperty(self.d, self.root, self.focus_atom, 0, 1, 0, 0, c.byref(t),
+                                  c.byref(f), c.byref(n), c.byref(rest), c.byref(p))
+        if not p.value:
+            return None
+        win = c.cast(p, c.POINTER(c.c_ulong))[0] if n.value else None
+        self.X.XFree(p)
+        return win
+
     def _fit(self):
         """(window x, y, w, h, shown x, y, scale) of gamescope's focused window; cached 0.5 s.
         Call with the lock held."""
@@ -92,15 +109,10 @@ class GameInput:
         if now - self.fit_time < 0.5:
             return self.fit
         self.fit_time, self.fit = now, None
-        c = ctypes
-        t, f, n, rest, p = c.c_ulong(), c.c_int(), c.c_ulong(), c.c_ulong(), c.c_void_p()
         try:
-            self.X.XGetWindowProperty(self.d, self.root, self.focus_atom, 0, 1, 0, 0, c.byref(t),
-                                      c.byref(f), c.byref(n), c.byref(rest), c.byref(p))
-            if not p.value or not n.value:
+            win = self._focused()
+            if not win:
                 return None
-            win = c.cast(p, c.POINTER(c.c_ulong))[0]
-            self.X.XFree(p)
             g, rg = self._geometry(win), self._geometry(self.root)
             if not g or not rg or g[2] <= 0 or g[3] <= 0:
                 return None
@@ -119,6 +131,47 @@ class GameInput:
             return int(x), int(y)
         wx, wy, ww, wh, sx, sy, s = fit
         return int(wx + (x - sx) / s), int(wy + (y - sy) / s)
+
+    def fit_launcher(self, aspect):
+        """Battle.net's main window -> the top screen's shape. It sizes itself to the picture's
+        width (1580x640), which leaves bars above and below on the top screen; at 1280x720 it
+        fills it. Only the main window (named "Battle.net" and wide; not the login box or the
+        settings). Not while it is still loading (its first LAUNCHER_SETTLE seconds): resized
+        then, it can stay blank. At most twice in a row: a window that resizes itself straight
+        back keeps its size, but it is tried again once it has been left alone for 30 s."""
+        c = ctypes
+        with self.lock:
+            try:
+                win = self._focused()
+                if not win:
+                    return
+                now = time.monotonic()
+                tries, last = self.resized.get(win, (0, 0.0))
+                if now - last > 30:
+                    tries = 0
+                if tries >= 2:
+                    return
+                name = c.c_void_p()
+                self.X.XFetchName(self.d, win, c.byref(name))
+                title = c.string_at(name.value) if name.value else b""
+                if name.value:
+                    self.X.XFree(name)
+                g = self._geometry(win)
+                if title != b"Battle.net" or not g or g[2] < 1000 or g[3] <= 0:
+                    return
+                if now - self.seen.setdefault(win, now) < LAUNCHER_SETTLE:
+                    return
+                h = 720
+                w = int(round(h * aspect / 2)) * 2
+                if abs(g[2] / g[3] - aspect) < 0.02:
+                    return
+                self.resized[win] = (tries + 1, now)
+                self.X.XMoveResizeWindow(self.d, win, g[0], g[1], w, h)
+                self.X.XFlush(self.d)
+                self.fit_time = 0.0          # measure the window again
+                log(f"launcher: Battle.net window {g[2]}x{g[3]} -> {w}x{h} (top screen shape)")
+            except Exception as e:
+                log(f"launcher: window not resized ({e!r})")
 
     def shown_rect(self):
         """Where the focused window is shown in the picture: (x, y, w, h), even numbers."""
@@ -160,13 +213,79 @@ class GameInput:
 # A key that shows / hides the on-screen keyboard instead of reaching the game (a controller
 # button can be mapped to it in Steam's controller settings).
 TOGGLE_KEYS = {"Scroll_Lock"}
+LAUNCHER_SETTLE = 12   # seconds Battle.net's main window is left alone after it appears
 
 
-def top_probe(game, offset, on_toggle=None):
+LONG_PRESS_MS = 500   # top screen: holding still this long is a right-click
+TOP_SLOP = 6          # top screen: pixels (of the picture) a touch may wander and still be a tap
+
+
+def top_probe(game, offset, on_toggle=None, on_buzz=None):
     """Keys and clicks the top video window receives -> the game. offset = [x, y] of the part
-    of the picture the top screen shows (changed by Layout)."""
+    of the picture the top screen shows (changed by Layout). Steam turns touches on the top
+    screen into one mouse pointer, so a right-click there is a long press: hold still for
+    LONG_PRESS_MS (a short buzz says it happened). For that, the left press is sent once the
+    finger moves or lifts (a tap = one left-click when it lifts)."""
     N = GstVideo.NavigationEventType
     nav = GstVideo.Navigation
+    lock = threading.Lock()
+    st = {"down": False, "start": (0, 0), "pressed": False, "right": False, "timer": None, "gen": 0}
+
+    def at(x, y):
+        return x + offset[0], y + offset[1]
+
+    def long_press(gen):
+        with lock:
+            if gen != st["gen"] or not st["down"] or st["pressed"] or st["right"]:
+                return False
+            st["right"], st["timer"] = True, None
+            x, y = at(*st["start"])
+        game.button(3, True, x, y)
+        game.button(3, False, x, y)
+        buzz = on_buzz and on_buzz[0]
+        if buzz:
+            buzz()
+        return False
+
+    def stop_timer():
+        if st["timer"]:
+            GLib.source_remove(st["timer"])
+            st["timer"] = None
+
+    def left_down(x, y):
+        with lock:
+            stop_timer()
+            st["gen"] += 1
+            st.update(down=True, start=(x, y), pressed=False, right=False)
+            st["timer"] = GLib.timeout_add(LONG_PRESS_MS, long_press, st["gen"])
+        game.move(*at(x, y))
+
+    def left_move(x, y):
+        with lock:
+            press = (st["down"] and not st["pressed"] and not st["right"]
+                     and abs(x - st["start"][0]) + abs(y - st["start"][1]) > TOP_SLOP)
+            if press:
+                stop_timer()
+                st["pressed"] = True
+            follow = not st["right"] or not st["down"]
+            start = st["start"]
+        if press:
+            game.button(1, True, *at(*start))   # a drag: press where it started, then follow
+        if follow:
+            game.move(*at(x, y))
+
+    def left_up(x, y):
+        with lock:
+            stop_timer()
+            down, pressed, right, start = st["down"], st["pressed"], st["right"], st["start"]
+            st["down"] = False
+        if not down or right:
+            return                               # the right-click was this touch's one click
+        if pressed:
+            game.button(1, False, *at(x, y))
+        else:                                    # a tap: one left-click where it touched down
+            game.button(1, True, *at(*start))
+            game.button(1, False, *at(*start))
 
     def on_event(pad, info):
         ev = info.get_event()
@@ -186,11 +305,13 @@ def top_probe(game, offset, on_toggle=None):
             elif t == N.MOUSE_MOVE:
                 ok, x, y = nav.event_parse_mouse_move_event(ev)
                 if ok:
-                    game.move(x + offset[0], y + offset[1])
+                    left_move(x, y)
                 return Gst.PadProbeReturn.DROP
             elif t in (N.MOUSE_BUTTON_PRESS, N.MOUSE_BUTTON_RELEASE):
                 ok, b, x, y = nav.event_parse_mouse_button_event(ev)
-                if ok:
+                if ok and b == 1:
+                    (left_down if t == N.MOUSE_BUTTON_PRESS else left_up)(x, y)
+                elif ok:
                     game.button(b, t == N.MOUSE_BUTTON_PRESS, x + offset[0], y + offset[1])
             elif t == N.MOUSE_SCROLL:
                 ok, x, y, dx, dy = nav.event_parse_mouse_scroll_event(ev)
@@ -216,6 +337,12 @@ def make_pixel_view(Gtk, Gdk):
         def __init__(self):
             super().__init__()
             self.tex = None
+            self.blank = False   # draw black instead of the picture
+
+        def set_blank(self, blank):
+            if blank != self.blank:
+                self.blank = blank
+                self.queue_draw()
 
         def set_texture(self, tex):
             self.tex = tex
@@ -242,7 +369,7 @@ def make_pixel_view(Gtk, Gdk):
             black = Gdk.RGBA()
             black.parse("black")
             snap.append_color(black, Graphene.Rect().init(0, 0, ww, wh))
-            if not self.tex:
+            if not self.tex or self.blank:
                 return
             tw, th = self.tex.get_width(), self.tex.get_height()
             place = self.placement(tw, th)
@@ -497,7 +624,9 @@ class BottomWindow:
         self.set_box(box)
         self.pending = None
         self.pending_lock = threading.Lock()
-        self.drag_start = None
+        self.drag_start = None     # where the finger touched down (window coordinates)
+        self.pressed = False       # the left button was sent down for this touch
+        self.right_done = False    # this touch became a right-click
 
         self.win = Gtk.Window(title="ThorSplit bottom screen")
         self.win.set_decorated(False)
@@ -540,12 +669,15 @@ class BottomWindow:
         overlay.add_overlay(self.bubble)
         self.win.set_child(overlay)
 
-        # A tap = press + release at that spot; a drag = press, moves, release.
+        # A tap = press + release at that spot; a drag = press, moves, release; holding still for
+        # LONG_PRESS_MS = a right-click there (like the top screen). The press is sent once the
+        # finger moves or lifts, so a long press gets no left-click first.
+        self.hold = None           # the long-press timer
         drag = Gtk.GestureDrag()
         drag.set_touch_only(False)
-        drag.connect("drag-begin", self.on_begin)
-        drag.connect("drag-update", self.on_update)
-        drag.connect("drag-end", self.on_end)
+        drag.connect("drag-begin", lambda g, x, y: self.on_begin(x, y))
+        drag.connect("drag-update", lambda g, dx, dy: self.on_update(dx, dy))
+        drag.connect("drag-end", lambda g, dx, dy: self.on_end(dx, dy))
         self.pic.add_controller(drag)
 
         keys = Gtk.EventControllerKey()
@@ -574,7 +706,7 @@ class BottomWindow:
     def show_frame(self):
         with self.pending_lock:
             item, self.pending = self.pending, None
-        if item:
+        if item and not self.pic.blank:   # (nothing to show while the screen is dark)
             w, h, data = item
             tex = self.Gdk.MemoryTexture.new(w, h, self.Gdk.MemoryFormat.B8G8R8A8,
                                              GLib.Bytes.new(data), w * 4)
@@ -585,6 +717,18 @@ class BottomWindow:
     def set_box(self, box):
         """Which part of the game's picture this screen shows (x, y, width, height)."""
         self.x_offset, self.y_offset, self.vw, self.vh = box
+        return False
+
+    def set_blank(self, blank):
+        """Dark screen that ignores taps on the picture (the keyboard button stays)."""
+        self.pic.set_blank(blank)
+        if blank:
+            self.stop_hold()
+        if blank and self.drag_start:      # a drag started before: let go of the button
+            self.drag_start = None
+            if self.pressed:
+                self.game.button(1, False)
+            self.pressed = False
         return False
 
     def to_game(self, x, y):
@@ -598,23 +742,70 @@ class BottomWindow:
         gy = min(max(gy, 0), self.vh - 1)
         return gx + self.x_offset, gy + self.y_offset
 
-    def on_begin(self, gesture, x, y):
+    DRAG_SLOP = 6   # pixels the finger may wander before a touch counts as a drag
+
+    def on_begin(self, x, y):
+        if self.pic.blank:
+            return
         p = self.to_game(x, y)
         if p:
             self.drag_start = (x, y)
-            self.game.button(1, True, *p)
+            self.pressed = self.right_done = False
+            self.game.move(*p)             # (the pointer goes there; the press comes later)
+            self.stop_hold()
+            self.hold = GLib.timeout_add(LONG_PRESS_MS, self.on_hold)
 
-    def on_update(self, gesture, dx, dy):
-        if self.drag_start:
-            p = self.to_game(self.drag_start[0] + dx, self.drag_start[1] + dy)
-            if p:
-                self.game.move(*p)
+    def on_update(self, dx, dy):
+        if not self.drag_start or self.right_done:
+            return
+        if not self.pressed:
+            if abs(dx) + abs(dy) <= self.DRAG_SLOP:
+                return
+            p0 = self.to_game(*self.drag_start)
+            if not p0:
+                return
+            self.stop_hold()
+            self.game.button(1, True, *p0)  # a drag: press where it started, then follow
+            self.pressed = True
+        p = self.to_game(self.drag_start[0] + dx, self.drag_start[1] + dy)
+        if p:
+            self.game.move(*p)
 
-    def on_end(self, gesture, dx, dy):
-        if self.drag_start:
-            p = self.to_game(self.drag_start[0] + dx, self.drag_start[1] + dy)
-            self.drag_start = None
+    def on_end(self, dx, dy):
+        if not self.drag_start:
+            return
+        self.stop_hold()
+        p = self.to_game(self.drag_start[0] + dx, self.drag_start[1] + dy)
+        start = self.drag_start
+        self.drag_start = None
+        if self.right_done:
+            return                          # the right-click was this touch's one click
+        if self.pressed:
             self.game.button(1, False, *(p or (None, None)))
+        else:                               # a tap: one left-click where it touched down
+            p0 = self.to_game(*start)
+            if p0:
+                self.game.button(1, True, *p0)
+                self.game.button(1, False, *p0)
+        self.pressed = False
+
+    def stop_hold(self):
+        if self.hold:
+            GLib.source_remove(self.hold)
+            self.hold = None
+
+    def on_hold(self):
+        """Held still long enough: one right-click where the finger is (and nothing else)."""
+        self.hold = None
+        if self.drag_start and not self.pressed and not self.right_done and not self.pic.blank:
+            p0 = self.to_game(*self.drag_start)
+            if p0:
+                self.right_done = True
+                self.game.button(3, True, *p0)
+                self.game.button(3, False, *p0)
+                if self.haptics:
+                    self.haptics.buzz()
+        return False
 
     def key_down(self, b):
         """Buzz, and show the key larger just above the finger (letters, digits, symbols)."""
@@ -698,7 +889,8 @@ class Layout:
     """Split (3D box on top, UI box on the bottom) while the addon's mark is showing. Otherwise
     (login, character select, /thorsplit off): the middle of the picture fills the top screen,
     where login boxes sit, and the whole picture is on the bottom screen for tapping. Before
-    the game runs (Battle.net), the whole picture is on both screens, so its window fits."""
+    the game runs (Battle.net), its window fills the top screen (it is resized to that shape)
+    and the bottom screen is dark, apart from the keyboard button."""
     STEADY = 8   # frames in a row before switching, so a stray frame never flips it
 
     def __init__(self, pipe, tall, top_box, bottom_box):
@@ -737,8 +929,9 @@ class Layout:
         self.crop("botcrop", bottom_box)
         if self.bottom:
             GLib.idle_add(self.bottom.set_box, bottom_box)
+            GLib.idle_add(self.bottom.set_blank, split == "launcher")
         log("layout: " + ("split (addon is on)" if split is True else
-                          "whole on both (launcher)" if split == "launcher" else
+                          "launcher on top, bottom dark" if split == "launcher" else
                           "middle on top, whole on bottom"))
 
     def marker(self, present):
@@ -747,6 +940,8 @@ class Layout:
             if now - self.checked > 2:      # a look at the process list every 2 s at most
                 self.checked = now
                 self.game = game_running()
+                if not self.game and self.input:
+                    self.input.fit_launcher(self.top_box[2] / self.top_box[3])
             if not self.game:
                 present = "launcher"
                 # follow the launcher's window as it changes (login box, then main window)
@@ -819,8 +1014,9 @@ def main():
             Gst.PadProbeType.BUFFER, thin)
     top_pad = pipe.get_by_name("top").get_static_pad("sink")
     toggle = [None]   # the bottom screen's keyboard toggle, once that window exists
+    buzz = [None]     # its controller-motor buzz, likewise
     top_pad.add_probe(Gst.PadProbeType.EVENT_UPSTREAM,
-                      top_probe(game, layout.top_offset, lambda: toggle[0] and toggle[0]()))
+                      top_probe(game, layout.top_offset, lambda: toggle[0] and toggle[0](), buzz))
 
     # Frames per second reaching the top screen, logged every 10 seconds (for tuning).
     frames = [0]
@@ -848,6 +1044,7 @@ def main():
         bottom = BottomWindow(game, Gtk, Gdk, (0, 0, a.tall_w, a.tall_h), layout.marker)
         layout.bottom = bottom
         toggle[0] = bottom.toggle_keyboard
+        buzz[0] = bottom.haptics.buzz if bottom.haptics else None
         pipe.get_by_name("bottom").connect("new-sample", bottom.on_sample)
         layout.apply(False)   # the addon's mark switches it to split once it shows
     else:

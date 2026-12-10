@@ -4,16 +4,25 @@
 --   /thorsplit scale 1.2       UI size on the bottom screen (1 = the default UI just fits)
 --   /thorsplit text 1.2        text size on top of that (1 = WoW's own)
 --   /thorsplit chat top|bottom which screen the chat window is on
+--   /thorsplit target top|bottom which screen the target frame is on
+--   /thorsplit player top|bottom which screen the player frame is on
+--   /thorsplit tooltip top|bottom which screen tooltips at WoW's default tooltip place are on
+--   /thorsplit aim soft|wow    controller aiming: soft targeting only, or WoW's own (off-centre here)
+--   /thorsplit gamemenu top|bottom which screen the game menu (Escape) and its windows open on
 --   /thorsplit menutext 1.3    extra text size in the settings window and the map's quest list
 --   /thorsplit menubar on|off  keep the menu bar and bag buttons shown with the controller UI
 --   /thorsplit bags one|all    one backpack button (move it in Edit Mode) or WoW's bag bar
 --   /thorsplit bags reset      put the backpack button back in its first place (top right)
 --   /thorsplit bagsize 1.5     size of the backpack button (1 = like the menu bar's buttons)
+--   /thorsplit radial 1.2      size of the controller's radial menu (1 = as big as fits)
+--   /thorsplit radialtext 1.3  text size in the radial menu, on top of that
 --   /thorsplit xpbar above|game experience bar above the menu bar, or where Edit Mode puts it
 --   /thorsplit grips on|off    drag windows to move them, their corner to resize, double-tap to fill
 --   /thorsplit windows reset   every window back to its automatic size and place
 --   /thorsplit layout import   add ThorSplit's Edit Mode layout ("ThorSplit") and switch to it
 --   /thorsplit layout export   save the Edit Mode layout in use, for ThorSplit's maker (Layout.lua)
+--   /thorsplit options         open ThorSplit's options page (also: the gear on the menu bar)
+--   /thorsplit minimap on|off  ThorSplit's button on the minimap's edge (opens the options)
 
 -- The game's window holds a 16:9 box for the top screen (top-left corner) and a box for the
 -- bottom screen, either beside it ("side": a wide, short window) or under it ("stacked": a tall
@@ -40,13 +49,23 @@ local pending = false
 -- Defaults for a new install: what works well on the AYN Thor's bottom screen.
 local DEFAULT_BAGPOS = { "TOPRIGHT", "TOPRIGHT", -87.5, -19 }   -- the backpack button, top right
 local DEFAULT_WIN = {   -- windows sized and placed by hand (see the grips below)
-    WorldMapFrame = { s = 1.058, x = 403.5, y = 392.4 },
-    ProfessionsFrame = { s = 1.045, x = 374.1, y = 360.2 },
-    CommunitiesFrame = { s = 1.656, x = 439.7, y = 349.9 },
-    PlayerSpellsFrame = { s = 0.931, x = 344.8, y = 335.1 },
+    WorldMapFrame = { s = 1.041, x = 393.8, y = 382.2 },
+    ProfessionsFrame = { s = 1.069, x = 373.1, y = 357.0 },
+    CommunitiesFrame = { s = 1.619, x = 415.0, y = 337.7 },
+    PlayerSpellsFrame = { s = 0.638, x = 398.9, y = 396.8 },
+    ContainerFrameCombinedBags = { s = 1.738, x = 403.7, y = 361.4 },
+    CharacterFrame = { s = 1.117, x = 380.7, y = 371.2 },
+    CollectionsJournal = { s = 1.010, x = 368.0, y = 309.3 },
+    LFGParentFrame = { s = 1.282, x = 435.6, y = 343.0 },
 }
+-- Where the chat and the unit frames on the top screen start out (shares of the 3D view; see
+-- placeChat and placeUnit), until the player moves them
+local DEFAULT_CHATBOX = { x = 0.026, y = 0.047, w = 0.302, h = 0.293 }
+local DEFAULT_UNITBOX = { target = { x = 0.728, y = 0.201 } }
 
+local silent = false   -- the options page changes settings through the commands, quietly
 local function say(msg)
+    if silent then return end
     print("|cff66ccffThorSplit:|r " .. msg)
 end
 
@@ -55,7 +74,14 @@ local function settings()
     ThorSplitDB.size = tonumber(ThorSplitDB.size) or 1.3
     ThorSplitDB.text = tonumber(ThorSplitDB.text) or 1
     if ThorSplitDB.chat ~= "bottom" then ThorSplitDB.chat = "top" end
-    ThorSplitDB.menutext = tonumber(ThorSplitDB.menutext) or 1.6
+    if ThorSplitDB.target ~= "bottom" then ThorSplitDB.target = "top" end
+    if ThorSplitDB.player ~= "top" then ThorSplitDB.player = "bottom" end
+    if ThorSplitDB.gamemenu ~= "bottom" then ThorSplitDB.gamemenu = "top" end
+    if ThorSplitDB.tooltip ~= "bottom" then ThorSplitDB.tooltip = "top" end
+    if ThorSplitDB.aim ~= "wow" then ThorSplitDB.aim = "soft" end
+    if ThorSplitDB.minimap == nil then ThorSplitDB.minimap = true end
+    ThorSplitDB.minimapAngle = tonumber(ThorSplitDB.minimapAngle) or 225
+    ThorSplitDB.menutext = tonumber(ThorSplitDB.menutext) or 1.4
     if ThorSplitDB.win == nil then
         ThorSplitDB.win = {}
         for name, v in pairs(DEFAULT_WIN) do ThorSplitDB.win[name] = { s = v.s, x = v.x, y = v.y } end
@@ -64,6 +90,8 @@ local function settings()
     if ThorSplitDB.onebag == nil then ThorSplitDB.onebag = true end
     if ThorSplitDB.xpbar ~= "game" then ThorSplitDB.xpbar = "above" end
     if ThorSplitDB.grips == nil then ThorSplitDB.grips = true end
+    ThorSplitDB.radial = tonumber(ThorSplitDB.radial) or 1.2
+    ThorSplitDB.radialtext = tonumber(ThorSplitDB.radialtext) or 1.3
     return ThorSplitDB
 end
 
@@ -121,6 +149,51 @@ local FILL_FRAMES = {
 -- Windows that sit at the top of the bottom screen, keeping this share of it free at the
 -- bottom (the controller's button hints cover it; the bags' money line is at their bottom).
 local FILL_TOP = { ContainerFrameCombinedBags = 0.12 }
+-- The game menu (Escape) and the windows it opens go on the top screen instead, where they are
+-- easier to read (/thorsplit gamemenu top, the default; placed further down): fill = share of
+-- the 3D view they may cover, cap = how many times their own size at most. Edit Mode's window
+-- is smaller and at the right, so frames on the top screen can still be moved in Edit Mode.
+local TOP_WINDOWS = {
+    GameMenuFrame = { fill = 0.9, cap = 2.5, combat = true },   -- (not protected: fine in a fight)
+    SettingsPanel = { fill = 0.95, cap = 2 },
+    EditModeManagerFrame = { fill = 0.75, cap = 1.6, side = "RIGHT" },
+    -- Edit Mode's questions: save changes on leaving, a new layout's name, a layout to import
+    EditModeUnsavedChangesDialog = { fill = 0.6, cap = 1.6 },
+    EditModeNewLayoutDialog = { fill = 0.6, cap = 1.6 },
+    EditModeImportLayoutDialog = { fill = 0.6, cap = 1.6 },
+    AddonList = { fill = 0.9, cap = 2 },
+    MacroFrame = { fill = 0.9, cap = 2 },
+    HelpFrame = { fill = 0.9, cap = 2 },
+    -- (older game versions)
+    VideoOptionsFrame = { fill = 0.95, cap = 2 },
+    InterfaceOptionsFrame = { fill = 0.95, cap = 2 },
+    KeyBindingFrame = { fill = 0.95, cap = 2 },
+}
+-- f's entry in TOP_WINDOWS when it is to be on the top screen now, else nil.
+-- WoW's question boxes (StaticPopup1, 2, ...) go up there too when they come from those windows:
+-- the exit and logout countdowns, and any asked while one of the windows is open or has just
+-- closed (e.g. "reload the UI?" from the add-on list). Decided as each one opens (popupUp).
+local POPUP_SPEC = { fill = 0.5, cap = 1.6, combat = true }
+local TOP_POPUP_WHICH = { QUIT = true, CAMP = true }
+local popupUp = {}    -- question box -> true while it is on the top screen for this showing
+local function isPopup(name) return name:find("^StaticPopup%d+$") ~= nil end
+local function topWanted(f)
+    local name = f and f.GetName and f:GetName()
+    if not name then return nil end
+    local spec = TOP_WINDOWS[name] or (isPopup(name) and popupUp[f] and POPUP_SPEC)
+    if not spec then return nil end
+    local db = settings()
+    return (db.on and db.gamemenu == "top") and spec or nil
+end
+-- Is f (or a frame it is part of) one of those, on the top screen?
+local function inTopWindow(f)
+    for _ = 1, 25 do
+        if not f then return false end
+        if topWanted(f) then return f:IsShown() end
+        f = f.GetParent and f:GetParent()
+    end
+    return false
+end
 -- Separate bags (when "combine bags" is off) stack in columns, so they keep a fixed size.
 local BAG_SCALE = 1.4
 local BAG_FRAMES = {}
@@ -215,6 +288,7 @@ local refreshGrips   -- (set further down) keeps a window's grips their size aft
 local filling = {}
 local function fillFrame(f)
     if filling[f] or adjusting[f] or not f:IsShown() or InCombatLockdown() or not ThorSplitDB.on then return end
+    if topWanted(f) then return end   -- (on the top screen)
     filling[f] = true
     pcall(function()
         local w, h = f:GetWidth(), f:GetHeight()
@@ -243,17 +317,18 @@ local hooked = {}
 
 -- Moving and resizing windows by touch (out of combat only; /thorsplit grips off turns it off):
 --   * drag an empty part of a window (its title, its frame) to move it;
---   * drag the corner grabber at its bottom-right to resize it (the top-left corner stays put);
+--   * drag the corner grabber at its top-left to resize it (the bottom-right corner stays put);
 --   * double-tap an empty part of it to make it fill the bottom screen again.
 -- ThorSplit only listens to the window's presses (it does not change how the window handles
 -- them) and moves the window the way the fill code does.
--- windows whose bottom-right corner is busy (the map: the quest list's scroll bar) get the
--- grabber at the bottom-left instead
-local GRIP_LEFT = { WorldMapFrame = true }
+-- The grabber is at the top, not the bottom, so it stays reachable when a window is moved down
+-- to where the on-screen keyboard button is (bottom right), and at the left, clear of the close
+-- button.
 local GRIP = 40   -- size of the corner grabber, in UIParent units (big enough for a finger)
 local grips = {}  -- window -> its corner grabber
+local handles = {} -- WoW's own window -> a strip over its title bar that moves it
 local placed = {} -- other addons' windows already put where the player saved them, this showing
-local drag        -- the press or drag in progress: { f, kind, cx0, cy0, x0, y0, d0, s0, moved }
+local drag        -- the press or drag in progress: { f, kind, cx0, cy0, x0, y0, px, py, d0, s0, moved }
 local lastTap     -- { f, t, x, y } of the last tap on a window, to spot a double-tap
 local dragger = CreateFrame("Frame")
 
@@ -339,26 +414,25 @@ local function dragStep()
         if d.kind == "move" then
             placeCenter(d.f, d.x0 + cx - d.cx0, d.y0 + cy - d.cy0)
         else
-            -- resize: the top corner on the other side from the grabber stays where it was
-            local k = math.sqrt((cx - d.tlx) ^ 2 + (cy - d.tly) ^ 2) / d.d0
+            -- resize: the bottom-right corner (across from the grabber) stays where it was
+            local k = math.sqrt((cx - d.px) ^ 2 + (cy - d.py) ^ 2) / d.d0
             local s = math.max(0.25, math.min(d.s0 * k, maxScale(d.f)))
             d.f:SetScale(s)
             local fe = d.f:GetEffectiveScale()
-            placeCenter(d.f, d.tlx + d.side * d.f:GetWidth() * fe / 2, d.tly - d.f:GetHeight() * fe / 2)
+            placeCenter(d.f, d.px - d.f:GetWidth() * fe / 2, d.py + d.f:GetHeight() * fe / 2)
             refreshGrips(d.f)
         end
     end)
 end
 
 local function startDrag(f, kind)
-    if drag or InCombatLockdown() or not gesturesOn() or not f:GetLeft() then return end
+    if drag or InCombatLockdown() or not gesturesOn() or not f:GetLeft() or topWanted(f) then return end
     local cx, cy = GetCursorPosition()
     local x0, y0 = middle(f)
     local fe = f:GetEffectiveScale()
-    local left = GRIP_LEFT[f:GetName() or ""]
-    local tlx, tly = (left and f:GetRight() or f:GetLeft()) * fe, f:GetTop() * fe
+    local px, py = f:GetRight() * fe, f:GetBottom() * fe   -- the corner that stays put
     drag = { f = f, kind = kind, cx0 = cx, cy0 = cy, x0 = x0, y0 = y0, s0 = f:GetScale(),
-             tlx = tlx, tly = tly, side = left and -1 or 1, d0 = math.max(20, math.sqrt((cx - tlx) ^ 2 + (cy - tly) ^ 2)),
+             px = px, py = py, d0 = math.max(20, math.sqrt((cx - px) ^ 2 + (cy - py) ^ 2)),
              selfMoving = (not hooked[f]) and f:IsMovable() }
     dragger:SetScript("OnUpdate", dragStep)
 end
@@ -366,14 +440,27 @@ end
 local STRATA_ABOVE = { BACKGROUND = "LOW", LOW = "MEDIUM", MEDIUM = "HIGH", HIGH = "DIALOG",
                        DIALOG = "FULLSCREEN", FULLSCREEN = "FULLSCREEN_DIALOG",
                        FULLSCREEN_DIALOG = "TOOLTIP", TOOLTIP = "TOOLTIP" }
+-- Where the grabber goes across the top, in its own units: the corner, or right of the
+-- portrait in windows whose portrait is a button (the combined bags: it opens their menu).
+local function gripX(f)
+    local p = f.PortraitButton
+    if not (p and p:IsShown() and p:GetRight() and f:GetLeft()) then return 2 end
+    local gap = p:GetRight() * p:GetEffectiveScale() - f:GetLeft() * f:GetEffectiveScale()
+    return math.max(2, gap / UIParent:GetEffectiveScale() + 2)
+end
+
 refreshGrips = function(f)
     local g = grips[f]
     if not g then return end
     local fe = f:GetEffectiveScale()
     if fe and fe > 0 then g:SetScale(UIParent:GetEffectiveScale() / fe) end   -- same size on every window
+    g:ClearAllPoints()
+    g:SetPoint("TOPLEFT", f, "TOPLEFT", gripX(f), -2)
     -- one layer above the window, so none of its own parts (e.g. the map's quest list) cover it
     g:SetFrameStrata(STRATA_ABOVE[f:GetFrameStrata()] or "DIALOG")
-    g:SetShown(gesturesOn() and true or false)
+    local on = gesturesOn() and not topWanted(f)
+    g:SetShown(on and true or false)
+    if handles[f] then handles[f]:SetShown(on and true or false) end
 end
 
 -- Does f look like a window (not an empty holder of buttons or bars)? WoW's own windows (the
@@ -394,16 +481,13 @@ local function attachGrips(f)
     local g = CreateFrame("Button", nil, f)
     grips[f] = g
     g:SetSize(GRIP, GRIP)
-    local left = GRIP_LEFT[f:GetName()]
-    if left then g:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 2, 2)
-    else g:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -2, 2) end
+    g:SetPoint("TOPLEFT", f, "TOPLEFT", 2, -2)
     g:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     g:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
     g:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-    if left then   -- the picture mirrored, pointing to the bottom-left corner
-        for _, t in ipairs({ g:GetNormalTexture(), g:GetPushedTexture(), g:GetHighlightTexture() }) do
-            if t then t:SetTexCoord(1, 0, 0, 1) end
-        end
+    -- the picture turned round, pointing to the top-left corner
+    for _, t in ipairs({ g:GetNormalTexture(), g:GetPushedTexture(), g:GetHighlightTexture() }) do
+        if t then t:SetTexCoord(1, 0, 1, 0) end
     end
     g:SetScript("OnMouseDown", function() startDrag(f, "size") end)
     g:SetScript("OnMouseUp", function() if drag then endDrag() end end)
@@ -414,11 +498,30 @@ local function attachGrips(f)
             frame:HookScript("OnMouseDown", function(_, button)
                 if button == "LeftButton" then startDrag(f, "press") end
             end)
+            return true
         end
+        return false
     end
-    listen(f)
-    listen(f.TitleContainer)
-    listen(f.TitleBar)
+    local heard = listen(f)
+    heard = listen(f.TitleContainer) or heard
+    heard = listen(f.TitleBar) or heard
+    -- WoW's own windows that take no presses themselves (such as the character window: its title
+    -- bar ignores them and the rest is covered by the model, slots, lists): an invisible strip
+    -- over the title bar, between the grabber and the close button, so there is a spot to drag.
+    -- Windows that do take presses get none, so nothing in their title row is covered.
+    if hooked[f] and not heard then
+        local h = CreateFrame("Frame", nil, f)
+        handles[f] = h
+        h:SetPoint("TOPLEFT", g, "TOPRIGHT", 4, 0)
+        h:SetPoint("TOPRIGHT", f, "TOPRIGHT", -64, -2)
+        h:SetHeight(20)
+        h:SetFrameLevel(f:GetFrameLevel() + 10)
+        h:EnableMouse(true)
+        h:SetScript("OnMouseDown", function(_, button)
+            if button == "LeftButton" then startDrag(f, "press") end
+        end)
+        h:SetScript("OnMouseUp", function() if drag then endDrag() end end)
+    end
     f:HookScript("OnHide", function()
         placed[f] = nil
         if drag and drag.f == f then endDrag() end
@@ -462,6 +565,7 @@ local function onTopScreen(f)
         if not f or not f.GetPoint then return false end
         local name = f.GetName and f:GetName() or ""
         if f == WorldFrame or CONTAIN_SKIP[name] or name:find("^ChatFrame") then return true end
+        if inTopWindow(f) then return true end   -- e.g. a list opened from the options window
         local _, rel = f:GetPoint(1)
         if not rel or rel == UIParent then return false end
         f = rel
@@ -509,6 +613,9 @@ local function containShown(f, L, R, B, T)
 end
 local function containWindows()
     if InCombatLockdown() or not ThorSplitDB.on then return end
+    -- not while Edit Mode is open: a bar or frame being dragged past an edge must not be pulled
+    -- back in under the finger (Edit Mode keeps its own frames on the screen)
+    if EditModeManagerFrame and EditModeManagerFrame:IsShown() then return end
     if updateMenuBar then pcall(updateMenuBar) end
     local L, R, B, T = screenRect()
     for _, f in ipairs({ UIParent:GetChildren() }) do
@@ -639,8 +746,10 @@ local function hookMenus()
 end
 
 -- Chat on the top screen: the main chat window sits in the lower-left of the 3D view, so it
--- stays readable while the on-screen keyboard covers the bottom screen. Whenever something else
--- (Edit Mode, chat settings) moves it, it is put back.
+-- stays readable while the on-screen keyboard covers the bottom screen. The player can move and
+-- resize it there (WoW's own chat grabber and tab): its place and size are kept in
+-- ThorSplitDB.chatbox, as shares of the 3D view. Whenever something else (Edit Mode, chat
+-- settings) moves it off the 3D view, it is put back.
 local chatMoving, chatMoved = false, false
 local function placeChat()
     local cf = ChatFrame1
@@ -651,9 +760,10 @@ local function placeChat()
         pcall(function()
             local k = WorldFrame:GetEffectiveScale() / cf:GetEffectiveScale()
             local ww, wh = WorldFrame:GetWidth() * k, WorldFrame:GetHeight() * k
+            local b = db.chatbox or DEFAULT_CHATBOX
             cf:ClearAllPoints()
-            cf:SetPoint("BOTTOMLEFT", WorldFrame, "BOTTOMLEFT", ww * 0.015, 40)
-            cf:SetSize(ww * 0.42, wh * 0.32)
+            cf:SetPoint("BOTTOMLEFT", WorldFrame, "BOTTOMLEFT", ww * b.x, wh * b.y)
+            cf:SetSize(ww * b.w, wh * b.h)
         end)
         chatMoving, chatMoved = false, true
     elseif chatMoved then
@@ -667,15 +777,335 @@ local function placeChat()
         chatMoving = false
     end
 end
-if ChatFrame1 then
-    hooksecurefunc(ChatFrame1, "SetPoint", function()
-        if not chatMoving and chatMoved then C_Timer.After(0, placeChat) end
+-- The chat was moved or resized by something other than placeChat: still on the 3D view (the
+-- player did it), keep that; anywhere else, put it back.
+local function chatChanged()
+    local cf = ChatFrame1
+    if chatMoving or not chatMoved or not cf then return end
+    local db = settings()
+    if not (db.on and db.chat == "top") then return end
+    local ok, box = pcall(function()
+        local we, ce = WorldFrame:GetEffectiveScale(), cf:GetEffectiveScale()
+        local wl, wr = WorldFrame:GetLeft() * we, WorldFrame:GetRight() * we
+        local wb, wt = WorldFrame:GetBottom() * we, WorldFrame:GetTop() * we
+        local l, r, b, t = cf:GetLeft() * ce, cf:GetRight() * ce, cf:GetBottom() * ce, cf:GetTop() * ce
+        local slack = 4
+        if l < wl - slack or r > wr + slack or b < wb - slack or t > wt + slack then return nil end
+        local ww, wh = wr - wl, wt - wb
+        return { x = (l - wl) / ww, y = (b - wb) / wh, w = (r - l) / ww, h = (t - b) / wh }
     end)
+    if ok and box then db.chatbox = box else placeChat() end
+end
+if ChatFrame1 then
+    local function later()
+        if not chatMoving and chatMoved then C_Timer.After(0, chatChanged) end
+    end
+    hooksecurefunc(ChatFrame1, "SetPoint", later)
+    ChatFrame1:HookScript("OnSizeChanged", later)
+end
+
+-- Unit frames on the top screen (/thorsplit target top, /thorsplit player top): at the top-left
+-- of the 3D view, or where the player moved them there in Edit Mode (kept in
+-- ThorSplitDB.<key>box, the frame's middle as shares of the 3D view). Whenever Edit Mode puts
+-- one back on the bottom screen, it is moved up again. They are protected frames: moved out of
+-- combat only (after the fight otherwise).
+-- Edit Mode moves its frames with its own copy of SetPoint (the hook below does not see it) and,
+-- on the drop, re-anchors a frame to the bottom screen unless it snapped to another frame; so
+-- while one is dragged, where it is on the 3D view is noted each frame, and on the drop it is
+-- put back exactly there.
+local TOP_UNITS = {
+    { key = "player", frame = "PlayerFrame" },
+    { key = "target", frame = "TargetFrame" },
+}
+local function unitOnTop(u)
+    local db = settings()
+    return _G[u.frame] and db.on and db[u.key] == "top"
+end
+-- Where the frame is now, as shares of the 3D view (nil when its middle is not on the 3D view).
+local function unitBoxNow(u)
+    local f = _G[u.frame]
+    local ok, box = pcall(function()
+        local we, fe = WorldFrame:GetEffectiveScale(), f:GetEffectiveScale()
+        local wl, wr = WorldFrame:GetLeft() * we, WorldFrame:GetRight() * we
+        local wb, wt = WorldFrame:GetBottom() * we, WorldFrame:GetTop() * we
+        local cx, cy = f:GetCenter()
+        cx, cy = cx * fe, cy * fe
+        if cx < wl or cx > wr or cy < wb or cy > wt then return nil end
+        return { x = (cx - wl) / (wr - wl), y = (cy - wb) / (wt - wb) }
+    end)
+    return ok and box or nil
+end
+local function placeUnit(u)
+    local f = _G[u.frame]
+    if not f or InCombatLockdown() then return end
+    local db = settings()
+    if unitOnTop(u) then
+        u.moving = true
+        pcall(function()
+            local k = WorldFrame:GetEffectiveScale() / f:GetEffectiveScale()
+            local ww, wh = WorldFrame:GetWidth() * k, WorldFrame:GetHeight() * k
+            local b = db[u.key .. "box"] or DEFAULT_UNITBOX[u.key]
+            f:ClearAllPoints()
+            if b then
+                f:SetPoint("CENTER", WorldFrame, "BOTTOMLEFT", ww * b.x, wh * b.y)
+            else
+                -- the target beside the player when both are up here
+                local x = (u.key == "target" and db.player == "top") and 0.32 or 0.02
+                f:SetPoint("TOPLEFT", WorldFrame, "TOPLEFT", ww * x, -wh * 0.03)
+            end
+        end)
+        u.moving, u.moved = false, true
+    elseif u.moved then
+        -- back where Edit Mode keeps it
+        u.moving, u.moved = true, false
+        pcall(function() if f.ApplySystemAnchor then f:ApplySystemAnchor() end end)
+        u.moving = false
+    end
+end
+local placeTooltipBox   -- (set further down)
+local function placeTarget()   -- (all of them, and the tooltips' place)
+    for _, u in ipairs(TOP_UNITS) do placeUnit(u) end
+    if placeTooltipBox then placeTooltipBox() end
+end
+for _, u in ipairs(TOP_UNITS) do
+    local f = _G[u.frame]
+    if f then
+        -- moved by something else: still on the 3D view (the player did it), keep that;
+        -- anywhere else, put it back
+        hooksecurefunc(f, "SetPoint", function()
+            if u.moving or not u.moved then return end
+            C_Timer.After(0, function()
+                if u.moving or not u.moved or u.dragging or InCombatLockdown() or not unitOnTop(u) then return end
+                local box = unitBoxNow(u)
+                if box then settings()[u.key .. "box"] = box else placeUnit(u) end
+            end)
+        end)
+        if f.OnDragStart and f.OnDragStop then
+            local tracker = CreateFrame("Frame")
+            hooksecurefunc(f, "OnDragStart", function()
+                if not unitOnTop(u) then return end
+                u.dragging, u.last = true, nil
+                tracker:SetScript("OnUpdate", function() u.last = unitBoxNow(u) or u.last end)
+            end)
+            hooksecurefunc(f, "OnDragStop", function()
+                tracker:SetScript("OnUpdate", nil)
+                if not u.dragging then return end
+                u.dragging = false
+                if u.last and unitOnTop(u) then settings()[u.key .. "box"] = u.last end
+                C_Timer.After(0, function() placeUnit(u) end)
+            end)
+        end
+    end
+end
+if EditModeManagerFrame then
+    -- Edit Mode puts its frames back in their places as it opens and closes
+    EditModeManagerFrame:HookScript("OnShow", function() C_Timer.After(0.1, placeTarget) end)
+    EditModeManagerFrame:HookScript("OnHide", function() C_Timer.After(0.1, placeTarget) end)
+end
+
+-- The game menu and its windows (TOP_WINDOWS, above) on the top screen: as big as fits there,
+-- in the middle of the 3D view (Edit Mode's at its right). What WoW had (scale, place) is noted
+-- first, and given back when they go to the bottom screen again.
+local topState = {}   -- window -> { moving, moved, home = { scale, points } }
+local function placeTopWindow(f)
+    local st = topState[f]
+    if not st then st = {}; topState[f] = st end
+    if st.moving or not f:IsShown() then return end
+    local spec = topWanted(f)
+    local name = f:GetName() or ""
+    local any = TOP_WINDOWS[name] or (isPopup(name) and POPUP_SPEC)
+    if InCombatLockdown() and not (any and any.combat and not f:IsProtected()) then return end
+    if spec then
+        st.moving = true
+        pcall(function()
+            if not st.moved then
+                st.home = { scale = f:GetScale(), points = {} }
+                for i = 1, f:GetNumPoints() do st.home.points[i] = { f:GetPoint(i) } end
+            end
+            local we = WorldFrame:GetEffectiveScale()
+            local ww, wh = WorldFrame:GetWidth() * we, WorldFrame:GetHeight() * we
+            local pe = f:GetEffectiveScale() / f:GetScale()   -- (its parent's)
+            local w, h = f:GetWidth() * pe, f:GetHeight() * pe
+            -- (the windows the fill code sizes: their own size is scale 1, not what the fill gave them)
+            local own = hooked[f] and 1 or st.home.scale
+            if w > 0 and h > 0 then
+                f:SetScale(math.min(spec.cap * own, ww * spec.fill / w, wh * spec.fill / h))
+            end
+            f:ClearAllPoints()
+            if spec.side == "RIGHT" then
+                f:SetPoint("RIGHT", WorldFrame, "RIGHT", -10 * we / f:GetEffectiveScale(), 0)
+            else
+                f:SetPoint("CENTER", WorldFrame, "CENTER", 0, 0)
+            end
+        end)
+        st.moving, st.moved = false, true
+    elseif st.moved then
+        -- back where WoW had it. A window the fill code sizes may have been noted as the fill left
+        -- it: it gets WoW's own size, in the middle, and the fill code takes over from there
+        -- (when the screens are split).
+        st.moving, st.moved = true, false
+        pcall(function()
+            f:ClearAllPoints()
+            if hooked[f] then
+                f:SetScale(1)
+                f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            else
+                f:SetScale(st.home.scale)
+                for _, p in ipairs(st.home.points) do f:SetPoint(unpack(p)) end
+            end
+        end)
+        st.moving = false
+    end
+    if refreshGrips then pcall(refreshGrips, f) end
+end
+local topHooked = {}
+local lastTopHidden = 0   -- when one of the windows last closed
+local function anyTopShown()
+    for name in pairs(TOP_WINDOWS) do
+        local f = _G[name]
+        if f and f.IsShown and f:IsShown() then return true end
+    end
+    return false
+end
+local function hookTopWindows()
+    local names = {}
+    for name in pairs(TOP_WINDOWS) do names[#names + 1] = name end
+    for i = 1, 4 do names[#names + 1] = "StaticPopup" .. i end
+    for _, name in ipairs(names) do
+        local f = _G[name]
+        if f and not topHooked[f] and f.HookScript and not (f.IsForbidden and f:IsForbidden()) then
+            topHooked[f] = true
+            local function later()
+                local st = topState[f]
+                if not (st and st.moving) then C_Timer.After(0, function() placeTopWindow(f) end) end
+            end
+            if isPopup(name) then
+                f:HookScript("OnShow", function()
+                    popupUp[f] = (TOP_POPUP_WHICH[f.which or ""] or anyTopShown()
+                                  or GetTime() - lastTopHidden < 1) or nil
+                end)
+                f:HookScript("OnHide", function()
+                    popupUp[f] = nil
+                    -- WoW adds its anchor at the next showing without clearing old ones, so the
+                    -- top-screen place and size go now (it then places the box itself)
+                    local st = topState[f]
+                    if st and st.moved and not (f:IsProtected() and InCombatLockdown()) then
+                        st.moving, st.moved = true, false
+                        pcall(function()
+                            f:SetScale(st.home.scale)
+                            f:ClearAllPoints()
+                        end)
+                        st.moving = false
+                    end
+                end)
+            else
+                f:HookScript("OnHide", function() lastTopHidden = GetTime() end)
+            end
+            -- they lay themselves out as they open; WoW may also move or resize them
+            f:HookScript("OnShow", later)
+            f:HookScript("OnSizeChanged", later)
+            hooksecurefunc(f, "SetPoint", later)
+            hooksecurefunc(f, "SetScale", later)
+        end
+    end
+end
+local function placeTopWindows()
+    for f in pairs(topHooked) do pcall(placeTopWindow, f) end
+end
+pcall(hookTopWindows)
+
+-- Tooltips at WoW's default tooltip place (the character or NPC you look at, the controller's
+-- soft target, action buttons) on the top screen (/thorsplit tooltip top, the default): that place
+-- (Edit Mode's "HUD Tooltip" box) is moved to the right side of the 3D view. The tooltips
+-- themselves are left to WoW: it anchors them to that box (their bottom-right corner on its
+-- bottom-right corner, so they grow upwards from there). Whenever Edit Mode puts the box back, it
+-- is moved up again.
+local tipMoving, tipMoved = false, false
+placeTooltipBox = function()
+    local f = GameTooltipDefaultContainer
+    if not f or InCombatLockdown() then return end
+    local db = settings()
+    if db.on and db.tooltip == "top" then
+        tipMoving = true
+        pcall(function()
+            local k = WorldFrame:GetEffectiveScale() / f:GetEffectiveScale()
+            f:ClearAllPoints()
+            f:SetPoint("BOTTOMRIGHT", WorldFrame, "BOTTOMRIGHT", -12 * k, WorldFrame:GetHeight() * k * 0.55)
+        end)
+        tipMoving, tipMoved = false, true
+    elseif tipMoved then
+        tipMoving, tipMoved = true, false
+        pcall(function() if f.ApplySystemAnchor then f:ApplySystemAnchor() end end)
+        tipMoving = false
+    end
+end
+if GameTooltipDefaultContainer then
+    hooksecurefunc(GameTooltipDefaultContainer, "SetPoint", function()
+        if not tipMoving and tipMoved then C_Timer.After(0, placeTooltipBox) end
+    end)
+end
+
+-- The controller's aim mark (GamepadReticle, a small dot): with the controller, WoW aims at the
+-- middle of the whole game window, a little above (that is what its tooltips and interactions
+-- follow), but draws the mark at the middle of the UI, which the split puts on the bottom
+-- screen, where it marks nothing. So it is left where WoW puts it and kept invisible while the
+-- screens are split (the aiming itself is unchanged).
+local reticleHidden = false
+local function hideReticle()
+    local f = GamepadReticle
+    if not f then return end
+    if ThorSplitDB.on then
+        if f:GetAlpha() ~= 0 then f:SetAlpha(0) end
+        reticleHidden = true
+    elseif reticleHidden then
+        reticleHidden = false     -- (once: after that its look is WoW's again)
+        f:SetAlpha(1)
+    end
+end
+if GamepadReticle then
+    GamepadReticle:HookScript("OnShow", function() pcall(hideReticle) end)
+    GamepadReticle:HookScript("OnUpdate", function() pcall(hideReticle) end)
+end
+
+-- Controller aiming (/thorsplit aim soft, the default): WoW also aims the controller at the
+-- middle of the whole game window (as if the mouse were there: tooltips, clicks), which with the
+-- split is right of the top screen's middle. "soft" turns that off, so the controller's soft
+-- targeting (what is in front of the camera) chooses alone, and turns on soft targeting's own
+-- tooltips. The player's own values are kept first (ThorSplitDB.aimSaved, also the sign that they
+-- are changed) and given back with /thorsplit aim wow or the split off. Only when it is switched:
+-- in between, the player's own changes to these settings are left alone. Out of combat only.
+local AIM_CVARS = {
+    GamePadCursorCenteredEmulation = "0",
+    SoftTargetTooltipEnemy = "1",
+    SoftTargetTooltipFriend = "1",
+    SoftTargetTooltipInteract = "1",
+}
+local function applyAim()
+    if InCombatLockdown() then return end
+    local db = settings()
+    if db.on and db.aim == "soft" then
+        if db.aimSaved then return end
+        db.aimSaved = {}
+        for k, v in pairs(AIM_CVARS) do
+            local ok, old = pcall(GetCVar, k)
+            if ok and old then
+                db.aimSaved[k] = old
+                if old ~= v then pcall(SetCVar, k, v) end
+            end
+        end
+    elseif db.aimSaved then
+        for k, v in pairs(db.aimSaved) do
+            if GetCVar(k) ~= v then pcall(SetCVar, k, v) end
+        end
+        db.aimSaved = nil
+    end
 end
 
 -- The controller's radial menu (Start) draws its wheel and lists off to one side of its own
 -- centre, and is taller than the bottom screen. Each time it opens, measure where its parts
--- really are, then shrink and shift it so they sit centred on the bottom screen.
+-- really are, then size it to fill the bottom screen (times /thorsplit radial) and shift it so
+-- they sit centred there. Its texts get /thorsplit radialtext x their size first (and again
+-- every 0.3 s while it is open, as its labels change with the stick).
 local function unionRect(frame, ue, maxW, maxH)
     local L, R, B, T
     local function add(obj)
@@ -702,6 +1132,7 @@ local function unionRect(frame, ue, maxW, maxH)
 end
 
 local fitting = false
+local radialRetried = false
 local function fitRadial()
     local f = GamepadRadial
     if fitting or not f or not f:IsVisible() or InCombatLockdown() then return end
@@ -711,6 +1142,7 @@ local function fitRadial()
     pcall(function()
         f.thorSplitBase = f.thorSplitBase or f:GetScale()
         f:SetScale(f.thorSplitBase)
+        growText(f, db.radialtext, 0)
         f:ClearAllPoints()
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         local ue = UIParent:GetEffectiveScale()
@@ -719,12 +1151,26 @@ local function fitRadial()
         local ucy = (UIParent:GetBottom() + UIParent:GetTop()) / 2 * ue
         local L, R, B, T = unionRect(f, ue, uw * 1.5, uh * 1.5)
         if not L then return end
-        local k = math.min(1, 0.96 * uw / (R - L), 0.96 * uh / (T - B))
+        -- only part of it laid out yet (e.g. just the centre icon): measure again a bit later,
+        -- once, rather than blow that part up to the size of the screen
+        if (R - L) < uw * 0.25 and (T - B) < uh * 0.25 then
+            if not radialRetried then
+                radialRetried = true
+                C_Timer.After(0.2, fitRadial)
+            end
+            return
+        end
+        radialRetried = false
+        local k = math.min(2, 0.96 * uw / (R - L), 0.96 * uh / (T - B)) * db.radial
         local dx, dy = (L + R) / 2 - ucx, (B + T) / 2 - ucy   -- how far off centre, in pixels
+        -- above size 1 it is bigger than the bottom screen: keep its left and top edges on the
+        -- bottom screen (past them is the top screen's part of the picture); the rest is cut off
+        local shiftX = math.max(0, UIParent:GetLeft() * ue - (ucx - (R - L) * k / 2))
+        local shiftY = math.max(0, (ucy + (T - B) * k / 2) - UIParent:GetTop() * ue)
         f:SetScale(f.thorSplitBase * k)
         local e = f:GetEffectiveScale()
         f:ClearAllPoints()
-        f:SetPoint("CENTER", UIParent, "CENTER", -dx * k / e, -dy * k / e)
+        f:SetPoint("CENTER", UIParent, "CENTER", (-dx * k + shiftX) / e, (-dy * k - shiftY) / e)
     end)
     fitting = false
 end
@@ -732,7 +1178,17 @@ local radialHooked = false
 local function hookRadial()
     if radialHooked or not GamepadRadial then return end
     radialHooked = true
-    GamepadRadial:HookScript("OnShow", function() C_Timer.After(0, fitRadial) end)
+    local ticker = nil
+    GamepadRadial:HookScript("OnShow", function()
+        C_Timer.After(0, fitRadial)
+        if ticker then return end
+        ticker = C_Timer.NewTicker(0.3, function()
+            local f = GamepadRadial
+            if not f:IsVisible() then ticker:Cancel(); ticker = nil; return end
+            local db = settings()
+            pcall(growText, f, db.on and db.radialtext or 1, 0)
+        end)
+    end)
 end
 
 -- One bag button instead of the bag bar: the whole bag bar is hidden and a single backpack
@@ -864,6 +1320,37 @@ local function copyLook(dst, src)
     copy("GetPushedTexture", "SetPushedTexture", "ARTWORK")
     copy("GetHighlightTexture", "SetHighlightTexture", "HIGHLIGHT")
 end
+-- The character button shows the player's portrait, drawn by WoW into a texture of its own
+-- (not the button's picture), so the copy draws one too, kept up to date.
+local portraitTex
+local function addPortrait(b, src)
+    local p = src.Portrait
+    local tex = b:CreateTexture(nil, "OVERLAY")
+    local sx, sy = src:GetCenter()
+    local px, py
+    if p and p.GetCenter then px, py = p:GetCenter() end
+    if p and p.GetWidth and p:GetWidth() > 0 and sx and px then
+        tex:SetSize(p:GetWidth(), p:GetHeight())
+        tex:SetPoint("CENTER", b, "CENTER", px - sx, py - sy)
+    else
+        local side = math.min(b:GetWidth(), b:GetHeight()) * 0.6
+        tex:SetSize(side, side)
+        tex:SetPoint("CENTER")
+    end
+    local mask = b:CreateMaskTexture()
+    mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE",
+                    "CLAMPTOBLACKADDITIVE")
+    mask:SetAllPoints(tex)
+    tex:AddMaskTexture(mask)
+    SetPortraitTexture(tex, "player")
+    portraitTex = tex
+    local ev = CreateFrame("Frame")
+    ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+    ev:RegisterEvent("PORTRAITS_UPDATED")
+    ev:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", "player")
+    ev:RegisterUnitEvent("UNIT_MODEL_CHANGED", "player")
+    ev:SetScript("OnEvent", function() SetPortraitTexture(portraitTex, "player") end)
+end
 local function buildMenuBar()
     if menuBar or InCombatLockdown() then return end
     local names = (type(MICRO_BUTTONS) == "table" and #MICRO_BUTTONS > 0) and MICRO_BUTTONS or MICRO_NAMES
@@ -906,6 +1393,13 @@ local function buildMenuBar()
         end
         table.insert(list, mapAt, zone)
     end
+    -- A gear button at the end: ThorSplit's options page. The secure copy "clicks" this hidden
+    -- button, which opens the page (out of combat).
+    local opener = ThorSplitOptionsOpener or CreateFrame("Button", "ThorSplitOptionsOpener", UIParent)
+    opener:Hide()
+    opener:SetScript("OnClick", function() if ns.openOptions then ns.openOptions() end end)
+    local gearAt = #list + 1
+    list[gearAt] = opener
     local size = list[1]
     menuBar = CreateFrame("Frame", "ThorSplitMenuBar", UIParent)
     menuBar:SetFrameStrata("MEDIUM")
@@ -915,20 +1409,22 @@ local function buildMenuBar()
         b:SetAttribute("type", "click")
         b:SetAttribute("clickbutton", src)
         b:RegisterForClicks("AnyUp", "AnyDown")   -- the template acts on the one the game uses
-        if i == mapAt then
+        if i == mapAt or i == gearAt then
             b:SetSize(size:GetWidth(), size:GetHeight())   -- like the other buttons
             local w, h = b:GetSize()
             local side = math.min(w, h) * 0.8
             local icon = b:CreateTexture(nil, "ARTWORK")
             icon:SetSize(side, side)
             icon:SetPoint("CENTER")
-            icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+            icon:SetTexture(i == mapAt and "Interface\\Icons\\INV_Misc_Map_01"
+                            or "Interface\\Icons\\INV_Misc_Gear_01")
             local hl = b:CreateTexture(nil, "HIGHLIGHT")
             hl:SetAllPoints(icon)
             hl:SetColorTexture(1, 1, 1, 0.25)
         else
             b:SetSize(src:GetWidth(), src:GetHeight())
             pcall(copyLook, b, src)
+            if src == CharacterMicroButton then pcall(addPortrait, b, src) end
         end
         menuBar.buttons[i] = b
     end
@@ -1124,7 +1620,11 @@ local function apply(quiet)
     end)
     showMarker(ok and db.on)
     scaleFonts((ok and db.on) and db.text or 1)
-    if ok then placeChat() end
+    if ok then placeChat(); placeTarget() end
+    pcall(hookTopWindows)
+    pcall(placeTopWindows)
+    pcall(applyAim)
+    pcall(hideReticle)
     pcall(hookRadial)
     pcall(hookMenus)
     pcall(keepMenuBar)
@@ -1164,6 +1664,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     if event == "ADDON_LOADED" then
         pcall(hookRadial)   -- the radial menu may come with a Blizzard add-on that loads later
         pcall(hookMenus)
+        pcall(hookTopWindows)
         if settings().on then
             if InCombatLockdown() then pending = true else scalePages(true) end
             -- fonts that addon brought get the text size too (once all of this moment's loads are in)
@@ -1176,6 +1677,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
         ThorSplitDB.menudiag = nil   -- (old versions' report)
         ThorSplitDB.found = nil   -- the last /thorsplit find list, already saved to disk
         ThorSplitDB.blocked = nil
+        ThorSplitDB.crosshair = nil   -- (0.73's crosshair, since taken out)
         -- 0.37 put a corner on an invisible frame (where raid warnings show): forget its size
         if ThorSplitDB.win then ThorSplitDB.win.PrivateRaidBossEmoteFrameAnchor = nil end
         apply(false)
@@ -1188,7 +1690,9 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     elseif event == "PLAYER_ENTERING_WORLD" or event == "EDIT_MODE_LAYOUTS_UPDATED"
         or event == "UPDATE_CHAT_WINDOWS" then
         C_Timer.After(0.5, placeChat)
+        C_Timer.After(0.5, placeTarget)
     elseif event == "PLAYER_REGEN_ENABLED" then
+        placeTarget()   -- (Edit Mode may have put it back during the fight)
         -- a window opened during the fight sits where WoW put it: fill the screen now
         if pending then apply(true) elseif settings().on then scalePages(true); pcall(keepMenuBar) end
     else
@@ -1327,6 +1831,52 @@ SlashCmdList.THORSPLIT = function(arg)
                 end
                 table.insert(ThorSplitDB.found, string.format("menu bar at %d,%d %dx%d", ml, mb, mr - ml, mt - mb))
             end
+            -- small things shown at the middle of the UI (to track down a stray dot there)
+            local cx, cy = (L + R) / 2, (B + T) / 2
+            local mid, h = 0, EnumerateFrames()
+            local function path(o)
+                local names, q = {}, o
+                for _ = 1, 6 do
+                    if not q then break end
+                    names[#names + 1] = (q.GetName and q:GetName()) or ("(" .. q:GetObjectType() .. ")")
+                    q = q.GetParent and q:GetParent()
+                end
+                return table.concat(names, " < ")
+            end
+            local function near(o)
+                local e = o:GetEffectiveScale()
+                local l, r, b, t = o:GetLeft(), o:GetRight(), o:GetBottom(), o:GetTop()
+                if not l then return end
+                l, r, b, t = l * e, r * e, b * e, t * e
+                if r - l > 30 or t - b > 30 then return end
+                if math.abs((l + r) / 2 - cx) > 200 or math.abs((b + t) / 2 - cy) > 200 then return end
+                return string.format("%dx%d at %d,%d", r - l, t - b, (l + r) / 2 - cx, (b + t) / 2 - cy)
+            end
+            while h and mid < 40 do
+                pcall(function()
+                    if not h:IsVisible() or h == UIParent or h == WorldFrame then return end
+                    local where = near(h)
+                    if where then
+                        mid = mid + 1
+                        table.insert(ThorSplitDB.found, string.format("middle: frame %s, %s, %s %d",
+                            path(h), where, h:GetFrameStrata(), h:GetFrameLevel()))
+                    end
+                    for _, r in ipairs({ h:GetRegions() }) do
+                        if r:IsVisible() and r:GetObjectType() == "Texture" then
+                            local rw = near(r)
+                            if rw then
+                                mid = mid + 1
+                                table.insert(ThorSplitDB.found, string.format("middle: texture of %s, %s, %s",
+                                    path(h), rw, tostring(r:GetAtlas() or r:GetTexture())))
+                            end
+                        end
+                    end
+                end)
+                h = EnumerateFrames(h)
+            end
+            local mx, my = GetCursorPosition()
+            table.insert(ThorSplitDB.found, string.format("middle of UI at %d,%d; pointer at %d,%d; %d things there; split %s",
+                cx, cy, mx, my, mid, tostring(ThorSplitDB.on)))
             for f, grip in pairs(grips) do
                 pcall(function()
                     table.insert(ThorSplitDB.found, string.format("grips: %s shown=%s grip=%s",
@@ -1360,6 +1910,24 @@ SlashCmdList.THORSPLIT = function(arg)
         end
         db.bagsize = n
         if bagButton then placeBagButton() end
+        return
+    elseif cmd == "radial" then
+        local n = tonumber(rest)
+        if not n or n < 0.5 or n > 2 then
+            say("usage: /thorsplit radial 1.2  (between 0.5 and 2; 1 = as big as fits)")
+            return
+        end
+        db.radial = n
+        say("radial menu size " .. n .. " (from the next time it opens)")
+        return
+    elseif cmd == "radialtext" then
+        local n = tonumber(rest)
+        if not n or n < 0.8 or n > 2.5 then
+            say("usage: /thorsplit radialtext 1.3  (between 0.8 and 2.5)")
+            return
+        end
+        db.radialtext = n
+        say("radial menu text " .. n .. " (from the next time it opens)")
         return
     elseif cmd == "bags" then
         if rest == "reset" then
@@ -1398,7 +1966,12 @@ SlashCmdList.THORSPLIT = function(arg)
             if f:IsShown() then pcall(fillWindow, f) end
         end
         db.win = {}   -- (empty, not missing: missing means "a new install", which gets the defaults)
-        say("windows back to their automatic size and place")
+        db.chatbox = nil
+        db.targetbox = nil
+        db.playerbox = nil
+        pcall(placeChat)
+        pcall(placeTarget)
+        say("windows (and the chat) back to their automatic size and place")
         return
     elseif cmd == "layout" then
         if rest == "import" then pcall(importLayout)
@@ -1411,12 +1984,217 @@ SlashCmdList.THORSPLIT = function(arg)
             return
         end
         db.chat = rest
+    elseif cmd == "options" then
+        if ns.openOptions then ns.openOptions() end
+        return
+    elseif cmd == "aim" then
+        if rest ~= "soft" and rest ~= "wow" then
+            say("usage: /thorsplit aim soft  or  /thorsplit aim wow")
+            return
+        end
+        db.aim = rest
+    elseif cmd == "minimap" then
+        if rest ~= "on" and rest ~= "off" then
+            say("usage: /thorsplit minimap on  or  /thorsplit minimap off")
+            return
+        end
+        db.minimap = (rest == "on")
+        if ns.placeMinimapButton then ns.placeMinimapButton() end
+        return
+    elseif cmd == "target" or cmd == "player" or cmd == "gamemenu" or cmd == "tooltip" then
+        if rest ~= "top" and rest ~= "bottom" then
+            say("usage: /thorsplit " .. cmd .. " top  or  /thorsplit " .. cmd .. " bottom")
+            return
+        end
+        db[cmd] = rest
     else
         -- anything else (a typo) only shows the commands: it never switches the layout
-        say("commands: /thorsplit on | off | scale 1.3 | text 1.4 | menutext 1.3 | menubar on|off | bags one|all | bagsize 1.5 | xpbar above|game | grips on|off | windows reset | layout import | chat top|bottom" ..
+        say("commands: /thorsplit on | off | scale 1.3 | text 1.4 | menutext 1.3 | menubar on|off | bags one|all | bagsize 1.5 | radial 1.2 | radialtext 1.3 | xpbar above|game | grips on|off | windows reset | layout import | chat top|bottom | target top|bottom | player top|bottom | tooltip top|bottom | aim soft|wow | gamemenu top|bottom | minimap on|off | options" ..
             "  (now " .. (db.on and "ON" or "OFF") .. ")")
         return
     end
     if InCombatLockdown() then say("will apply when combat ends") end
     apply(false)
 end
+
+-- ThorSplit's options page (Options > AddOns > ThorSplit, or the gear on the menu bar): the same
+-- settings as the commands, as buttons big enough for a finger. Each button runs the command,
+-- quietly, so the checks and the changes are the commands' own.
+local optionsCategory
+local function buildOptions()
+    if optionsCategory or not (Settings and Settings.RegisterCanvasLayoutCategory) then return end
+    local page = CreateFrame("Frame")
+    page.name = "ThorSplit"
+    local rows = {}
+    local function run(cmd)
+        silent = true
+        pcall(SlashCmdList.THORSPLIT, cmd)
+        silent = false
+        for _, r in ipairs(rows) do r() end
+    end
+    local title = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("ThorSplit")
+    local BTN_H, ROW_H, COL_W = 30, 40, 330
+    local function place(region, col, row)
+        region:SetPoint("TOPLEFT", page, "TOPLEFT", 16 + (col - 1) * COL_W, -56 - (row - 1) * ROW_H)
+    end
+    local function label(col, row, text)
+        local l = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        place(l, col, row)
+        l:SetHeight(BTN_H)
+        l:SetWidth(140)
+        l:SetJustifyH("LEFT")
+        l:SetText(text)
+        return l
+    end
+    local function button(text, w, onClick)
+        local b = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+        b:SetSize(w, BTN_H)
+        b:SetText(text)
+        b:SetScript("OnClick", onClick)
+        return b
+    end
+    -- two choices: the one in use is shown in green
+    local function choice(col, row, text, a, b)
+        local l = label(col, row, text)
+        local ba = button(a[1], 80, function() run(a[2]) end)
+        ba:SetPoint("LEFT", l, "RIGHT", 4, 0)
+        local bb = button(b[1], 80, function() run(b[2]) end)
+        bb:SetPoint("LEFT", ba, "RIGHT", 4, 0)
+        rows[#rows + 1] = function()
+            local onA = a[3]()
+            ba:GetFontString():SetTextColor(onA and 0.2 or 1, 1, onA and 0.2 or 1)
+            bb:GetFontString():SetTextColor(onA and 1 or 0.2, 1, onA and 1 or 0.2)
+        end
+    end
+    -- a number with - and + buttons
+    local function number(col, row, text, cmd, get, step, lo, hi)
+        local l = label(col, row, text)
+        local minus = button("-", 40, nil)
+        minus:SetPoint("LEFT", l, "RIGHT", 4, 0)
+        local v = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        v:SetPoint("LEFT", minus, "RIGHT", 4, 0)
+        v:SetWidth(72)
+        local plus = button("+", 40, nil)
+        plus:SetPoint("LEFT", v, "RIGHT", 4, 0)
+        local function set(d)
+            local n = math.floor((get() + d) / step + 0.5) * step
+            n = math.max(lo, math.min(hi, n))
+            run(cmd .. " " .. string.format("%.2f", n))
+        end
+        minus:SetScript("OnClick", function() set(-step) end)
+        plus:SetScript("OnClick", function() set(step) end)
+        rows[#rows + 1] = function() v:SetText(string.format("%.2f", get())) end
+    end
+    local db = settings
+    choice(1, 1, "Split screens", { "On", "on", function() return db().on end }, { "Off", "off", function() return not db().on end })
+    choice(1, 2, "Chat", { "Top", "chat top", function() return db().chat == "top" end }, { "Bottom", "chat bottom", function() return db().chat ~= "top" end })
+    choice(1, 4, "Player frame", { "Top", "player top", function() return db().player == "top" end }, { "Bottom", "player bottom", function() return db().player ~= "top" end })
+    choice(1, 3, "Target frame", { "Top", "target top", function() return db().target == "top" end }, { "Bottom", "target bottom", function() return db().target ~= "top" end })
+    choice(1, 5, "Bags", { "One", "bags one", function() return db().onebag end }, { "All", "bags all", function() return not db().onebag end })
+    choice(1, 6, "Menu bar", { "On", "menubar on", function() return db().menubar end }, { "Off", "menubar off", function() return not db().menubar end })
+    choice(1, 7, "XP bar", { "Above", "xpbar above", function() return db().xpbar ~= "game" end }, { "Edit Mode", "xpbar game", function() return db().xpbar == "game" end })
+    choice(1, 8, "Touch move", { "On", "grips on", function() return db().grips end }, { "Off", "grips off", function() return not db().grips end })
+    choice(1, 9, "Tooltips", { "Top", "tooltip top", function() return db().tooltip == "top" end }, { "Bottom", "tooltip bottom", function() return db().tooltip ~= "top" end })
+    choice(2, 9, "Controller aim", { "Soft", "aim soft", function() return db().aim == "soft" end }, { "WoW", "aim wow", function() return db().aim ~= "soft" end })
+    choice(2, 8, "Menus & options", { "Top", "gamemenu top", function() return db().gamemenu == "top" end }, { "Bottom", "gamemenu bottom", function() return db().gamemenu ~= "top" end })
+    choice(2, 7, "Minimap button", { "On", "minimap on", function() return db().minimap end }, { "Off", "minimap off", function() return not db().minimap end })
+    number(2, 1, "Interface size", "scale", function() return db().size end, 0.05, 0.5, 3)
+    number(2, 2, "Text size", "text", function() return db().text end, 0.05, 0.8, 2)
+    number(2, 3, "Options text", "menutext", function() return db().menutext end, 0.1, 0.8, 2)
+    number(2, 4, "Radial menu", "radial", function() return db().radial end, 0.1, 0.5, 2)
+    number(2, 5, "Radial text", "radialtext", function() return db().radialtext end, 0.1, 0.8, 2.5)
+    number(2, 6, "Backpack button", "bagsize", function() return tonumber(db().bagsize) or 1.5 end, 0.1, 0.5, 4)
+    local reset = button("Reset windows", 150, function() run("windows reset") end)
+    place(reset, 1, 10)
+    local import = button("Import layout", 150, function()
+        silent = false
+        pcall(SlashCmdList.THORSPLIT, "layout import")   -- (says what to do next)
+    end)
+    import:SetPoint("LEFT", reset, "RIGHT", 8, 0)
+    local note = page:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    note:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -10)
+    note:SetWidth(620)
+    note:SetJustifyH("LEFT")
+    note:SetText("Right-click: hold still on the spot for half a second, until the controller buzzes. " ..
+                 "Move the player and target frames on the top screen in Edit Mode.")
+    page:SetScript("OnShow", function() for _, r in ipairs(rows) do r() end end)
+    optionsCategory = Settings.RegisterCanvasLayoutCategory(page, "ThorSplit")
+    Settings.RegisterAddOnCategory(optionsCategory)
+end
+ns.openOptions = function()
+    if InCombatLockdown() then say("options: not during combat"); return end
+    buildOptions()
+    if optionsCategory then
+        Settings.OpenToCategory(optionsCategory:GetID())
+    else
+        say("this version of WoW has no options page for addons: use the /thorsplit commands")
+    end
+end
+
+-- ThorSplit's button on the minimap's edge: tap it to open the options page, drag it to slide it
+-- around the edge (its place is kept as an angle, ThorSplitDB.minimapAngle).
+local miniButton
+local function placeMinimapButton()
+    local b = miniButton
+    if not b or not Minimap then return end
+    local db = settings()
+    b:SetShown(db.minimap and true or false)
+    local a = math.rad(db.minimapAngle)
+    local r = Minimap:GetWidth() / 2 + 10
+    b:ClearAllPoints()
+    b:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+end
+ns.placeMinimapButton = placeMinimapButton
+local function buildMinimapButton()
+    if miniButton or not Minimap then return end
+    local b = CreateFrame("Button", "ThorSplitMinimapButton", Minimap)
+    miniButton = b
+    b:SetSize(31, 31)
+    b:SetFrameStrata("MEDIUM")
+    b:SetFrameLevel(Minimap:GetFrameLevel() + 8)
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetSize(20, 20)
+    bg:SetPoint("TOPLEFT", 7, -5)
+    bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    local icon = b:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(17, 17)
+    icon:SetPoint("TOPLEFT", 7, -6)
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    icon:SetTexCoord(0.05, 0.95, 0.05, 0.95)
+    local border = b:CreateTexture(nil, "OVERLAY")
+    border:SetSize(53, 53)
+    border:SetPoint("TOPLEFT")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    b:RegisterForClicks("AnyUp")
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnClick", function() if ns.openOptions then ns.openOptions() end end)
+    b:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local sc = Minimap:GetEffectiveScale()
+            local cx, cy = GetCursorPosition()
+            if not mx then return end
+            settings().minimapAngle = math.deg(math.atan2(cy / sc - my, cx / sc - mx)) % 360
+            placeMinimapButton()
+        end)
+    end)
+    b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText("ThorSplit")
+        GameTooltip:AddLine("Tap: options. Drag: move along the edge.", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    placeMinimapButton()
+end
+
+local optionsEv = CreateFrame("Frame")
+optionsEv:RegisterEvent("PLAYER_LOGIN")
+optionsEv:SetScript("OnEvent", function()
+    pcall(buildOptions)
+    pcall(buildMinimapButton)
+end)

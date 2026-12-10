@@ -7,6 +7,7 @@ Run the official World of Warcraft ARM64 client on an AYN Thor through Steam, wi
 ## Status
 
 - **Works** on the AYN Thor (ArmadaOS). At 720p on low detail: about 60 fps in quiet areas and 42–52 fps in busy ones; about 40 fps with the game on both screens.
+- **Reported working** on the Retroid Pocket Flip and the AYN Odin 3, by users of this build (not tested here). ThorSplit is for the Thor's two screens only.
 - **Needs Steam's Proton 11.0 (ARM64), build `proton-11.0-2e-arm64`.** The newer 11.0-3 doesn't work yet, and `install.sh` stops if it finds it. An existing install keeps working when Steam updates Proton. [Details](docs/TECHNICAL.md#proton-110-3).
 - **New in December 2026:** the one-entry Battle.net launcher and ThorSplit, tested on one Thor on 2026-12-08. Please [open an issue](https://github.com/Zensenshi/thor-wow-arm64-proton/issues) if something doesn't work for you.
 
