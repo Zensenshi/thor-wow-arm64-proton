@@ -88,7 +88,7 @@ One Steam entry, for Battle.net, both installs and updates the game and starts i
 
 4. Start the entry and sign in. In Battle.net's Settings > App:
    - **When I launch a game:** choose **Exit Battle.net completely**. The game then has the device to itself, and Battle.net's window does not stay on screen with it.
-   - **Use browser hardware acceleration when available:** turn it off. Battle.net's built-in browser drawing on the GPU under Proton can leave Battle.net blank or stuck on its loading screen.
+   - **Use browser hardware acceleration when available:** turn it off. Battle.net's built-in browser drawing on the GPU under Proton can leave Battle.net blank or stuck on its loading screen. With it off, Battle.net may reload itself now and then; that is harmless.
 
    Restart the entry so the settings take effect.
 5. Install the game in Battle.net and press Play.

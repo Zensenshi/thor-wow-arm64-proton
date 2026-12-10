@@ -8,7 +8,7 @@ On any other device, skip this page: the [one-entry launcher](BUILD.md#6-steam) 
 
 - **The game** runs in a gamescope with no window of its own, drawing one wide picture: a 960×540 box for the 3D view and, beside it, a 620×540 box for the interface.
 - **The ThorSplit addon** (a normal WoW interface addon) moves WoW's 3D view into the first box and the whole interface into the second, then fits WoW's windows to the bottom screen. It also draws a tiny marker so the viewer knows the split is on.
-- **The viewer** (`viewer.py`) takes the picture once and shows the first box on the top screen and the second on the bottom screen. It passes your keys, clicks and taps back to the game, one for one. Before the marker shows, for example on the login and character screens, it shows the whole picture.
+- **The viewer** (`viewer.py`) takes the picture once and shows the first box on the top screen and the second on the bottom screen. It passes your keys, clicks and taps back to the game, one for one. Before the marker shows, for example on the login and character screens, it shows the whole picture. While Battle.net is open, its window fills the top screen, and the bottom screen stays dark apart from the keyboard button.
 
 ## Install
 
@@ -32,27 +32,38 @@ Recommended:
 
 | To | Do this |
 |---|---|
+| Right-click | Hold still on the spot for half a second, until the controller buzzes. |
 | Move a window | Drag an empty part of it, such as its title. |
-| Resize a window | Drag its corner grabber (bottom-right; bottom-left on the map). |
+| Resize a window | Drag its corner grabber at the top left. |
 | Make a window fill the bottom screen | Double-tap an empty part of it. |
 | Open the map full-screen | The map icon on the menu bar (the "!" icon opens it with the quest list). |
 | Type | The keyboard button at the bottom right of the bottom screen. |
+| Move or resize the chat (top screen) | WoW's own chat tab and its corner grabber. ThorSplit keeps the new place and size. |
 | Move the backpack button or other bars | Edit Mode. |
 
-Settings, typed in chat:
+Settings: on ThorSplit's options page (the gear at the bottom of the menu bar or on the minimap's edge, or Options > AddOns > ThorSplit), or typed in chat:
 
 | Command | What it changes |
 |---|---|
 | `/thorsplit scale 1.3` | Size of the whole interface on the bottom screen. |
 | `/thorsplit text 1.2` | Text size everywhere. |
-| `/thorsplit menutext 1.6` | Text size in the settings window and the map's quest list. |
+| `/thorsplit menutext 1.4` | Text size in the settings window and the map's quest list. |
 | `/thorsplit chat top` or `bottom` | Which screen the chat window is on. |
+| `/thorsplit target top` or `bottom` | Which screen the target frame is on (top at first). On the top screen, move it there in Edit Mode. |
+| `/thorsplit player top` or `bottom` | Which screen the player frame is on. On the top screen, move it there in Edit Mode. |
+| `/thorsplit tooltip top` or `bottom` | Which screen WoW's tooltips at their usual place are on: the character or NPC you look at, the controller's soft target, action buttons. On the top screen (the default) they show at its right side. |
+| `/thorsplit aim soft` or `wow` | Controller aiming. `soft` (the default): the controller's soft targeting picks what is in front of the camera, with its tooltips. `wow`: WoW's own aim point too, which on the Thor is right of the top screen's middle (it is the middle of the whole game picture). `soft` changes four WoW settings and puts your own values back with `wow` or `/thorsplit off`. |
+| `/thorsplit gamemenu top` or `bottom` | Which screen the game menu (Escape) and the windows it opens (Options, Edit Mode, AddOns, Macros, Support) are on, with the questions they ask (such as the exit and logout countdowns). On the top screen (the default) they are made as big as fits; Edit Mode's window sits at the right, so frames on the top screen can still be moved. |
 | `/thorsplit bagsize 1.5`, `bags one` or `all`, `bags reset` | The backpack button. |
+| `/thorsplit radial 1.2` | Size of the controller's radial menu (1 = as big as fits the bottom screen). |
+| `/thorsplit radialtext 1.3` | Text size in the radial menu. |
 | `/thorsplit menubar on` or `off` | ThorSplit's menu bar with the controller interface on. |
 | `/thorsplit xpbar above` or `game` | Experience bar above the menu bar, or where Edit Mode puts it. |
 | `/thorsplit grips on` or `off` | Moving and resizing windows by touch. |
-| `/thorsplit windows reset` | Every window back to its automatic size and place. |
+| `/thorsplit windows reset` | Every window fills the bottom screen again (forgetting sizes set by hand), and the chat and the top-screen unit frames go back to their first places. |
 | `/thorsplit layout import` | Add and use ThorSplit's Edit Mode layout. |
+| `/thorsplit options` | Open ThorSplit's options page. |
+| `/thorsplit minimap on` or `off` | ThorSplit's button on the minimap's edge (drag it to slide it along the edge). |
 | `/thorsplit off` or `on` | The split itself. |
 
 **One screen again:** `echo normal > ~/thorsplit/mode`, then start the game. Use `echo split > ~/thorsplit/mode` to switch back.
@@ -71,6 +82,8 @@ Settings, typed in chat:
 - The addon's settings: `WTF/Account/<account>/SavedVariables/ThorSplit.lua` in the game folder.
 
 ## Uninstall
+
+First, in the game, type `/thorsplit off` (or set **Controller aim** to **WoW** on ThorSplit's options page). That gives WoW's controller aiming and soft-target tooltip settings back their earlier values. Then:
 
 ```sh
 scripts/uninstall-thorsplit.sh

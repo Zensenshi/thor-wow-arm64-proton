@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ThorSplit
 ## Notes: 3D world on the AYN Thor's top screen, the whole UI on the bottom screen.
-## Version: 0.50
+## Version: 0.79
 ## SavedVariables: ThorSplitDB
 Layout.lua
 ThorSplit.lua
