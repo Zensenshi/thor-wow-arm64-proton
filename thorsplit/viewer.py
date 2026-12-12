@@ -77,8 +77,10 @@ class GameInput:
         self.seen = {}      # Battle.net window -> when it was first seen
 
     # gamescope shows its focused window scaled to fit the picture and centred, wherever the
-    # window really is (Battle.net's is 1580x640 at 0,0, shown 1333x540 in the middle). Clicks
-    # must land where the window really is. A window that fills the picture (the game) is 1:1.
+    # window really is (Battle.net's is 1580x640 at 0,0, shown 1333x540 in the middle). Pointer
+    # positions sent here pass through gamescope, which counts them from that window's own corner
+    # and adds the window's place itself: adding it here too put every tap on Battle.net's login
+    # window (412x540 at 609,0) on its right edge. A window that fills the picture (the game) is 1:1.
     def _geometry(self, w):
         X, c = self.X, ctypes
         r, x, y = c.c_ulong(), c.c_int(), c.c_int()
@@ -125,12 +127,12 @@ class GameInput:
         return self.fit
 
     def _to_window(self, x, y):
-        """Picture coordinates (as shown) -> X screen coordinates."""
+        """Picture coordinates (as shown) -> coordinates inside gamescope's focused window."""
         fit = self._fit()
         if not fit:
             return int(x), int(y)
-        wx, wy, ww, wh, sx, sy, s = fit
-        return int(wx + (x - sx) / s), int(wy + (y - sy) / s)
+        _, _, _, _, sx, sy, s = fit
+        return int((x - sx) / s), int((y - sy) / s)
 
     def fit_launcher(self, aspect):
         """Battle.net's main window -> the top screen's shape. It sizes itself to the picture's
